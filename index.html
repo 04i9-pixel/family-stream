@@ -1,0 +1,67 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<meta name="apple-mobile-web-app-capable" content="yes">
+<meta name="apple-mobile-web-app-status-bar-style" content="black-translucent">
+<meta name="theme-color" content="#12303a">
+<link rel="manifest" href="manifest.json">
+<link rel="apple-touch-icon" href="icon-192.png">
+<title>Family Stream</title>
+<style>
+:root{--bg:#12303a;--surf:#1b4450;--surf2:#245562;--ink:#f3efe4;--dim:#a9c0c4;--gold:#f2b134;--red:#e5645a;--r:16px}
+*{box-sizing:border-box}
+html,body{margin:0;background:var(--bg);color:var(--ink);font:16px/1.4 ui-rounded,"SF Pro Rounded",system-ui,sans-serif;-webkit-tap-highlight-color:transparent}
+body{padding:env(safe-area-inset-top) env(safe-area-inset-right) env(safe-area-inset-bottom) env(safe-area-inset-left);min-height:100vh}
+button,input,select{font:inherit;color:inherit}
+button{background:var(--surf2);border:0;border-radius:12px;padding:12px 16px;cursor:pointer}
+button:focus-visible,input:focus-visible,select:focus-visible{outline:3px solid var(--gold);outline-offset:2px}
+button.go{background:var(--gold);color:#2a1d00;font-weight:700}
+button.bad{background:var(--red);color:#fff}
+input,select{background:var(--surf);border:2px solid var(--surf2);border-radius:12px;padding:12px;width:100%}
+h1,h2,h3{margin:0 0 .5em;line-height:1.15}
+.wrap{max-width:900px;margin:0 auto;padding:16px}
+.bar{display:flex;align-items:center;justify-content:space-between;gap:8px;margin-bottom:16px}
+.pill{background:var(--surf);border-radius:99px;padding:6px 14px;color:var(--dim)}
+.pill b{color:var(--gold)}
+.grid{display:grid;grid-template-columns:repeat(auto-fill,minmax(160px,1fr));gap:12px}
+.card{background:var(--surf);border-radius:var(--r);overflow:hidden;text-align:left;padding:0;display:block;width:100%}
+.card .th{aspect-ratio:16/9;background:var(--surf2) center/cover}
+.card .tx{padding:10px 12px}.card small{color:var(--dim)}
+.row{display:flex;gap:8px;flex-wrap:wrap;margin-bottom:12px}
+.box{background:var(--surf);border-radius:var(--r);padding:14px;margin-bottom:12px}
+.box label{display:block;color:var(--dim);font-size:14px;margin:8px 0 4px}
+.pin{max-width:320px;margin:12vh auto 0;text-align:center}
+.dots{display:flex;gap:14px;justify-content:center;margin:20px 0}
+.dots i{width:18px;height:18px;border-radius:50%;border:3px solid var(--dim)}.dots i.on{background:var(--gold);border-color:var(--gold)}
+.keys{display:grid;grid-template-columns:repeat(3,1fr);gap:10px}.keys button{font-size:24px;padding:16px}
+.err{color:var(--red);min-height:1.4em}
+#player video{width:100%;max-height:70vh;background:#000;border-radius:var(--r)}
+#player.audio video{height:0;visibility:hidden}
+#player.audio .art{display:flex}
+.art{display:none;aspect-ratio:16/9;background:var(--surf);border-radius:var(--r);align-items:center;justify-content:center;font-size:56px}
+#player.live video::-webkit-media-controls{display:none!important}
+#player.live video{pointer-events:none}
+.overlay{position:fixed;inset:0;z-index:50;background:rgba(18,48,58,.97);display:flex;flex-direction:column;align-items:center;justify-content:center;text-align:center;padding:24px;gap:20px}
+.overlay.alert{background:var(--gold);color:#2a1d00}
+.overlay.alert h1{font-size:clamp(32px,8vw,72px)}
+.hide{display:none!important}
+table{width:100%;border-collapse:collapse}td{padding:6px 4px;border-top:1px solid var(--surf2);vertical-align:middle}
+.mini{padding:6px 10px;font-size:14px}
+@media (min-width:1100px){
+  body{font-size:22px}
+  .keys button{font-size:34px;padding:22px}
+  .pin{max-width:480px}
+  .grid{grid-template-columns:repeat(auto-fill,minmax(260px,1fr))}
+  button:focus-visible,input:focus-visible,select:focus-visible{outline-width:5px}
+}
+button:focus{outline:3px solid var(--gold);outline-offset:2px}
+</style>
+</head>
+<body>
+<div id="app"></div>
+<script src="https://cdn.jsdelivr.net/npm/@supabase/supabase-js@2.118.0/dist/umd/supabase.js"></script>
+<script src="app.js"></script>
+</body>
+</html>
