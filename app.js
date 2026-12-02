@@ -338,3 +338,255 @@ addEventListener('keydown', e => {
   }
   if (best) { best.focus(); best.scrollIntoView({ block: 'nearest' }); e.preventDefault(); }
 });
+
+// =====================================================================
+// V3 ADD-ONS. Only added: every line above this comment is exactly as before.
+// Nothing old is hidden or switched off. The old way always runs first;
+// the new code adds a second way as a backup, or extra buttons beside the old ones.
+// =====================================================================
+
+// ---------- a nicer look (extra CSS layered on top of the old styles) ----------
+(function () {
+  const css = `
+body{background:radial-gradient(1100px 560px at 8% -8%,#1f4e5d 0%,transparent 60%),radial-gradient(900px 500px at 100% 0%,#2b3f66 0%,transparent 55%),#0f2830;background-attachment:fixed;font-family:ui-rounded,"SF Pro Rounded","Segoe UI",system-ui,sans-serif;-webkit-font-smoothing:antialiased}
+.wrap{padding:20px 18px 64px}
+h1{font-size:clamp(30px,6vw,46px);font-weight:800;letter-spacing:-.5px}
+h2{font-weight:800;letter-spacing:-.3px}
+.bar{position:sticky;top:0;z-index:5;margin:-20px -18px 18px;padding:14px 18px;background:linear-gradient(180deg,rgba(15,40,48,.97),rgba(15,40,48,.8));backdrop-filter:blur(10px);-webkit-backdrop-filter:blur(10px);border-bottom:1px solid rgba(255,255,255,.07)}
+button{font-weight:600;border-radius:14px;transition:transform .12s ease,background .15s ease,box-shadow .15s ease;background:rgba(255,255,255,.1)}
+button:hover{transform:translateY(-1px);background:rgba(255,255,255,.16)}
+button:active{transform:scale(.98)}
+button.go{background:linear-gradient(180deg,#ffd27a,#f6b93b);color:#2a1d00;box-shadow:0 6px 18px rgba(246,185,59,.25)}
+button.go:hover{background:linear-gradient(180deg,#ffdc8f,#f8c04a)}
+button.bad{background:#ef6a5e;color:#fff}
+button.big{padding:16px 26px;font-size:18px}
+input,select{background:rgba(255,255,255,.07);border:1.5px solid rgba(255,255,255,.14);border-radius:14px}
+input:focus,select:focus{border-color:#f6b93b;outline:none;box-shadow:0 0 0 4px rgba(246,185,59,.2)}
+.pill{background:rgba(255,255,255,.09);border:1px solid rgba(255,255,255,.08)}
+.grid{gap:18px;grid-template-columns:repeat(auto-fill,minmax(190px,1fr))}
+.card{background:#194150;border-radius:20px;overflow:hidden;box-shadow:0 10px 24px rgba(0,0,0,.28);transition:transform .15s ease,box-shadow .15s ease}
+.card:hover{transform:translateY(-4px);box-shadow:0 18px 34px rgba(0,0,0,.42)}
+.card .th{position:relative;aspect-ratio:16/9;background-color:#21566a;background-size:cover;background-position:center}
+.card .th::after{content:"\\25B6";position:absolute;right:10px;bottom:10px;width:34px;height:34px;border-radius:50%;display:grid;place-items:center;background:rgba(0,0,0,.58);color:#fff;font-size:12px;padding-left:2px}
+.card .tx{padding:12px 14px 15px}
+.card .tx div{font-weight:700;line-height:1.25}
+.box{background:linear-gradient(180deg,rgba(255,255,255,.06),rgba(255,255,255,.025));border:1px solid rgba(255,255,255,.08);border-radius:20px;padding:18px;box-shadow:0 8px 22px rgba(0,0,0,.2)}
+.box h3{font-size:19px;font-weight:800;margin-bottom:.6em}
+.dots i{width:20px;height:20px;border-width:2px;transition:all .15s ease}
+.dots i.on{transform:scale(1.15);box-shadow:0 0 14px rgba(246,185,59,.6)}
+.keys{gap:12px}
+.keys button{background:rgba(255,255,255,.08);border:1px solid rgba(255,255,255,.1);border-radius:20px;font-weight:700}
+.overlay{backdrop-filter:blur(6px)}
+.overlay.alert{background:linear-gradient(160deg,#ffd27a,#f6b93b);animation:v3pop .25s ease}
+.overlay .bell{font-size:72px;animation:v3ring 1s ease infinite}
+@keyframes v3pop{from{opacity:0;transform:scale(.96)}to{opacity:1;transform:none}}
+@keyframes v3ring{0%,100%{transform:rotate(0)}15%{transform:rotate(14deg)}30%{transform:rotate(-12deg)}45%{transform:rotate(8deg)}60%{transform:rotate(-6deg)}}
+.ytframe{aspect-ratio:16/9;width:100%;border-radius:20px;overflow:hidden;background:#000;box-shadow:0 18px 40px rgba(0,0,0,.45)}
+.ytframe iframe{width:100%;height:100%;border:0;display:block}
+.ytmsg{margin-top:12px;padding:14px 16px;border-radius:14px;background:rgba(239,106,94,.16);border:1px solid rgba(239,106,94,.5)}
+.yt-add{display:flex;gap:10px;flex-wrap:wrap}
+.yt-add input{flex:1;min-width:200px;font-size:18px;padding:16px}
+.ytstatus{min-height:1.4em;margin-top:10px;color:#a9c5ca}
+.ytstatus.busy{color:#ffd27a}.ytstatus.ok{color:#5ad19a}.ytstatus.bad{color:#ef6a5e}
+.chips{display:flex;flex-wrap:wrap;gap:8px;margin-top:12px}
+.chip{display:inline-flex;align-items:center;gap:4px;background:rgba(255,255,255,.09);padding:4px 4px 4px 14px;border-radius:99px}
+.chip button{padding:6px 10px;font-size:14px;background:rgba(255,255,255,.1);border-radius:99px}
+.toast{position:fixed;left:50%;bottom:26px;transform:translateX(-50%);z-index:99;max-width:90vw;background:#0b1f26;border:1px solid rgba(255,255,255,.18);padding:12px 18px;border-radius:14px;box-shadow:0 12px 30px rgba(0,0,0,.4)}
+#alertdot{position:fixed;left:14px;bottom:12px;z-index:4;display:flex;align-items:center;gap:7px;font-size:12px;color:#a9c5ca}
+#alertdot i{width:8px;height:8px;border-radius:50%;background:#5ad19a;box-shadow:0 0 8px #5ad19a}
+#alertdot.off i{background:#ef6a5e;box-shadow:0 0 8px #ef6a5e}
+@media (prefers-reduced-motion:reduce){*{animation:none!important;transition:none!important}}
+`;
+  const st = document.createElement('style'); st.id = 'v3-style'; st.textContent = css; document.head.append(st);
+  const rf = document.createElement('meta'); rf.name = 'referrer'; rf.content = 'strict-origin-when-cross-origin'; document.head.append(rf);
+})();
+
+function toast(msg, ms = 3800) { const t = h('div', { class: 'toast' }, msg); document.body.append(t); setTimeout(() => t.remove(), ms); }
+
+// ---------- ATTENTION GRABBER: old live listener still runs; this adds a second way (checking every 4 seconds) ----------
+window.__shownAlerts = [];
+new MutationObserver(list => list.forEach(m => m.addedNodes.forEach(n => {
+  if (n.nodeType === 1 && n.classList && n.classList.contains('overlay') && n.classList.contains('alert')) {
+    window.__shownAlerts.push({ text: (n.querySelector('h1') || {}).textContent, at: Date.now() });
+  }
+}))).observe(document.body, { childList: true });
+
+function showAlertOverlay(message, speak) {
+  const old = document.querySelector('.overlay.alert'); if (old) old.remove();
+  const ov = h('div', { class: 'overlay alert', role: 'alertdialog' }, h('div', { class: 'bell' }, '🔔'), h('h1', {}, message),
+    h('button', { class: 'go', style: 'font-size:22px', onclick: () => { try { speechSynthesis.cancel(); } catch (e) {} ov.remove(); } }, 'Got it'));
+  document.body.append(ov);
+  if (speak && 'speechSynthesis' in window) { try { speechSynthesis.cancel(); speechSynthesis.speak(new SpeechSynthesisUtterance(message)); } catch (e) {} }
+  if (navigator.vibrate) { try { navigator.vibrate([200, 100, 200]); } catch (e) {} }
+}
+function setAlertDot(on) {
+  let d = document.getElementById('alertdot');
+  if (on === null) { if (d) d.remove(); return; }
+  if (!d) { d = h('div', { id: 'alertdot' }, h('i'), h('span')); document.body.append(d); }
+  d.className = on ? '' : 'off';
+  d.querySelector('span').textContent = on ? 'Parent alerts on' : 'Parent alerts off';
+}
+function startAlertPolling() {
+  clearInterval(window.__alertPoll);
+  const seen = new Set(); let since = null;
+  const handle = a => {
+    if (!a || seen.has(a.id)) return; seen.add(a.id);
+    if (!a.is_active || !me || me.is_parent) return;
+    if (a.target_profile_id && a.target_profile_id !== me.id) return;
+    // the old live listener may already have shown it: do not show it twice
+    if (window.__shownAlerts.some(s => s.text === a.message && Date.now() - s.at < 9000)) return;
+    if (a.stop_playback) { document.querySelectorAll('video').forEach(v => v.pause()); try { window.__yt && window.__yt.pauseVideo(); } catch (e) {} }
+    showAlertOverlay(a.message, a.speak_aloud);
+  };
+  sb.from('attention_alerts').select('id,created_at').order('created_at', { ascending: false }).limit(1).then(({ data, error }) => {
+    if (error) { setAlertDot(false); return; }
+    if (data && data[0]) { since = data[0].created_at; seen.add(data[0].id); } else since = '1970-01-01T00:00:00+00:00';
+    setAlertDot(true);
+  });
+  window.__alertPoll = setInterval(async () => {
+    if (!since) return;
+    const { data, error } = await sb.from('attention_alerts').select('*').gt('created_at', since).order('created_at', { ascending: true });
+    if (error) return;
+    (data || []).forEach(a => { handle(a); if (a.created_at > since) since = a.created_at; });
+  }, 4000);
+}
+const _listenForAlertsV1 = listenForAlerts;
+listenForAlerts = function () { _listenForAlertsV1(); startAlertPolling(); };
+const _leaveChannelV1 = leaveChannel;
+leaveChannel = function () { clearInterval(window.__alertPoll); setAlertDot(null); _leaveChannelV1(); };
+
+// ---------- YOUTUBE PLAYER: old player still used; this adds clear error messages and a backup if YouTube's script fails ----------
+function showYtMessage(code) {
+  const why = { 2: 'This video link looks wrong.', 5: 'The player had a problem. Try again.', 100: 'This video was removed or is private.', 101: 'The owner does not allow this video to play outside YouTube.', 150: 'The owner does not allow this video to play outside YouTube.', 153: 'YouTube could not start the player here.' };
+  const text = (why[code] || 'This video cannot play here.') + ' (code ' + code + ')' + (me && me.is_parent ? ' Delete it from Media and try another.' : ' Pick another video.');
+  let box = document.querySelector('.ytmsg');
+  if (!box) { box = h('div', { class: 'ytmsg' }); const wrap = document.querySelector('#app .wrap'); if (wrap) wrap.insertBefore(box, wrap.children[2] || null); }
+  box.textContent = text;
+}
+function playYouTubeBackup(m, yid) {
+  const frame = h('div', { class: 'ytframe' }, h('iframe', { src: 'https://www.youtube-nocookie.com/embed/' + yid + '?rel=0&playsinline=1&modestbranding=1', allow: 'autoplay; encrypted-media; picture-in-picture; fullscreen', allowfullscreen: '' }));
+  const back = h('button', { onclick: () => { stopTimer(); home(); } }, '← Back');
+  show(h('div', { class: 'wrap' }, h('div', { class: 'row' }, back), frame, h('h2', { style: 'margin-top:12px' }, m.title), h('small', { class: 'pill' }, m.creator)));
+  startTimer({ dataset: {}, get paused() { return document.hidden; }, pause() { frame.replaceChildren(); } });
+}
+let _ytWrapped = false;
+const _playYouTubeV1 = playYouTube;
+playYouTube = async function (m, yid) {
+  try { await Promise.race([loadYT(), new Promise((_, rej) => setTimeout(() => rej(new Error('timeout')), 8000))]); }
+  catch (e) { return playYouTubeBackup(m, yid); }
+  if (!_ytWrapped && window.YT && YT.Player) {
+    const Orig = YT.Player;
+    YT.Player = function (el, opts) {
+      opts = opts || {}; opts.events = opts.events || {};
+      const prev = opts.events.onError;
+      opts.events.onError = ev => { showYtMessage(ev.data); if (prev) prev(ev); };
+      return new Orig(el, opts);
+    };
+    _ytWrapped = true;
+  }
+  return _playYouTubeV1(m, yid);
+};
+
+// ---------- ADD A YOUTUBER: old way (edge function) tried first; new way (inside Supabase) is the backup ----------
+const ytStatus = m => { if (window.__ytStatus) window.__ytStatus(m); };
+async function importCreatorSql(name, channel) {
+  const call = async (fn, args) => { const r = await sb.rpc(fn, { pw: masterPw, ...args }); if (r.error) throw new Error(r.error.message); return r.data; };
+  const waitFor = async (fn, args) => {
+    for (let i = 0; i < 25; i++) {
+      await new Promise(r => setTimeout(r, i ? 1200 : 1500));
+      const d = await call(fn, args);
+      if (d && d.ready) { if (d.error) throw new Error(d.error); return d; }
+    }
+    throw new Error('YouTube took too long to answer. Please try again.');
+  };
+  const input = String(channel || name || '').trim();
+  if (!input) throw new Error('Type a name or paste a link.');
+  let cid = (input.match(/UC[\w-]{22}/) || [])[0];
+  if (!cid) {
+    let url; const short = input.match(/youtu\.be\/([A-Za-z0-9_-]{11})/);
+    if (short) url = 'https://www.youtube.com/watch?v=' + short[1];
+    else if (input.startsWith('@')) url = 'https://www.youtube.com/' + input;
+    else if (/^https?:\/\/(www\.|m\.)?youtube\.com\//i.test(input)) url = input.replace(/^http:/i, 'https:').replace('://m.', '://www.');
+    else if (/^https?:\/\//i.test(input)) throw new Error('That is not a YouTube link.');
+    else url = 'https://www.youtube.com/results?search_query=' + encodeURIComponent(input) + '&sp=EgIQAg%3D%3D';
+    ytStatus('Finding the channel…');
+    const d = await waitFor('admin_yt_channel_from', { rid: await call('admin_yt_fetch', { u: url }) });
+    cid = d.channel_id;
+    if (!cid) throw new Error('Could not find that channel. Try pasting its YouTube link.');
+  }
+  ytStatus('Reading their videos…');
+  const rid = await call('admin_yt_fetch', { u: 'https://www.youtube.com/feeds/videos.xml?channel_id=' + cid });
+  const out = await waitFor('admin_yt_import', { rid, cid, curl: input.slice(0, 300) });
+  return { added: out.added, total: out.total, name: out.name };
+}
+const _importCreatorV1 = importCreator;
+importCreator = async function (name, channel) {
+  try { return await _importCreatorV1(name, channel); }
+  catch (oldWayError) { ytStatus('Trying another way…'); return await importCreatorSql(name, channel); }
+};
+
+// one-tap approve beside the old ✓ (the old ✓ still works exactly as before)
+async function autoApprove(r) {
+  if (!confirm(`Approve "${r.creator_name}" and add their latest videos automatically?`)) return;
+  try {
+    let msg = 'Approved.';
+    try { const d = await importCreator(r.creator_name, r.url || ''); msg = `Approved. Added ${d.added} new video(s) from ${d.name}.`; }
+    catch (e) { if (!confirm(`Couldn’t add videos automatically (${e.message}).\n\nApprove anyway, without videos?`)) return; msg = 'Approved without videos.'; }
+    const x = await sb.rpc('admin_set_request', { pw: masterPw, rid: r.id, status: 'approved' });
+    if (x.error) throw x.error;
+    toast(msg); dashboard();
+  } catch (e) { alert(e.message); }
+}
+
+function buildQuickAdd(creators) {
+  const input = h('input', { placeholder: 'Type a YouTuber’s name, or paste a link', 'aria-label': 'YouTuber name or link', autocomplete: 'off' });
+  const status = h('div', { class: 'ytstatus' });
+  const btn = h('button', { class: 'go big', onclick: () => go() }, 'Add');
+  async function go() {
+    const q = input.value.trim();
+    if (!q) { status.className = 'ytstatus bad'; status.textContent = 'Type a name or paste a link first.'; return; }
+    btn.disabled = true; input.disabled = true; status.className = 'ytstatus busy'; status.textContent = 'Working…';
+    window.__ytStatus = m => { status.textContent = m; };
+    try {
+      const d = await importCreator('', q);
+      status.className = 'ytstatus ok'; status.textContent = `Added ${d.added} new video(s) from ${d.name}. Look through Media and delete anything you don’t want.`;
+      toast(`Added ${d.added} video(s) from ${d.name}`); input.value = '';
+      setTimeout(() => { if (document.getElementById('v3-quickadd')) dashboard(); }, 2500);
+    } catch (e) { status.className = 'ytstatus bad'; status.textContent = e.message || 'That did not work.'; }
+    btn.disabled = false; input.disabled = false;
+  }
+  input.addEventListener('keydown', e => { if (e.key === 'Enter') go(); });
+  const chips = creators.length ? h('div', { class: 'chips' }, ...creators.map(c => h('span', { class: 'chip' }, c.name,
+    h('button', { title: 'Get their newest videos', onclick: async () => {
+      window.__ytStatus = m => { status.textContent = m; }; status.className = 'ytstatus busy'; status.textContent = 'Refreshing ' + c.name + '…';
+      try { const d = await importCreator(c.name, c.channel_id); status.className = 'ytstatus ok'; status.textContent = `Added ${d.added} new video(s) from ${d.name}.`; toast(`Added ${d.added} new video(s)`); }
+      catch (e) { status.className = 'ytstatus bad'; status.textContent = e.message; } } }, '↻'))))
+    : h('small', { style: 'display:block;margin-top:10px;color:#a9c5ca' }, 'No YouTubers added yet.');
+  return h('div', { class: 'box', id: 'v3-quickadd' }, h('h3', {}, '➕ Quick add a YouTuber'),
+    h('small', { style: 'color:#a9c5ca' }, 'Type a name and press Add. The app finds the channel and adds their latest videos (about 15). Press ↻ later for new uploads. The older form further down still works too.'),
+    h('div', { class: 'yt-add', style: 'margin-top:12px' }, input, btn), status, chips);
+}
+
+async function decorateDashboard() {
+  const wrap = document.querySelector('#app .wrap'); if (!wrap) return;
+  const title = b => ((b.querySelector('h3') || {}).textContent || '');
+  const boxes = [...wrap.querySelectorAll('.box')];
+  const ag = boxes.find(b => title(b).startsWith('Attention grabber'));
+  if (ag) {
+    const msg = ag.querySelector('input[placeholder^="Message"]');
+    ag.append(h('button', { class: 'mini', style: 'margin-top:10px', onclick: () => showAlertOverlay((msg && msg.value) || 'This is a test message', true) }, 'Preview on this screen'),
+      h('small', { style: 'display:block;margin-top:8px;color:#a9c5ca' }, 'Kids’ screens show it within a few seconds while the app is open. They show “Parent alerts on” at the bottom left.'));
+  }
+  const rb = boxes.find(b => title(b) === 'Requests');
+  if (rb) {
+    const rr = await sb.rpc('admin_list_requests', { pw: masterPw });
+    [...rb.querySelectorAll('tr')].forEach((tr, i) => { const r = (rr.data || [])[i]; if (!r) return;
+      tr.lastElementChild.append(' ', h('button', { class: 'mini go', title: 'Find this YouTuber automatically and add their videos', onclick: () => autoApprove(r) }, '⚡ Auto')); });
+  }
+  const r = await sb.rpc('admin_list_creators', { pw: masterPw });
+  const box = buildQuickAdd(Array.isArray(r.data) ? r.data : []);
+  const first = wrap.querySelector('.box');
+  if (first) wrap.insertBefore(box, first); else wrap.append(box);
+}
+const _dashboardV1 = dashboard;
+dashboard = async function () { await _dashboardV1(); try { await decorateDashboard(); } catch (e) { console.error(e); } };
