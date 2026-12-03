@@ -590,3 +590,29 @@ async function decorateDashboard() {
 }
 const _dashboardV1 = dashboard;
 dashboard = async function () { await _dashboardV1(); try { await decorateDashboard(); } catch (e) { console.error(e); } };
+
+// ---------- V3b: see your videos right at the top of the parent dashboard (added; nothing removed) ----------
+function addVideoCounts() {
+  const box = document.getElementById('v3-quickadd');
+  if (!box || document.getElementById('v3-counts')) return;
+  const list = Array.isArray(media) ? media : [];
+  const yt = list.filter(m => ytId(m.video_url));
+  const newest = list.slice(0, 6);
+  const panel = h('div', { id: 'v3-counts', style: 'margin-top:14px;padding-top:12px;border-top:1px solid rgba(255,255,255,.1)' },
+    h('div', { style: 'font-weight:700' }, `📺 ${list.length} video(s) in your list` + (yt.length ? ` (${yt.length} from YouTube)` : '')),
+    newest.length
+      ? h('ul', { style: 'margin:8px 0 0;padding-left:20px;color:#a9c5ca' }, ...newest.map(m => h('li', {}, m.title + ' — ' + m.creator)))
+      : h('small', { style: 'display:block;margin-top:6px;color:#a9c5ca' }, 'Nothing in your list yet.'),
+    h('button', { class: 'mini', style: 'margin-top:10px', onclick: () => {
+      const mb = [...document.querySelectorAll('.box')].find(b => ((b.querySelector('h3') || {}).textContent || '') === 'Media');
+      if (mb) mb.scrollIntoView({ behavior: 'smooth' });
+    } }, 'Jump to the full Media list ↓'));
+  box.append(panel);
+  box.querySelectorAll('.chip').forEach(ch => {
+    const nm = ch.firstChild && ch.firstChild.textContent;
+    const n = list.filter(m => m.creator === nm).length;
+    ch.insertBefore(document.createTextNode(' · ' + n + ' video(s)  '), ch.children[0]);
+  });
+}
+const _dashboardV3 = dashboard;
+dashboard = async function () { await _dashboardV3(); try { addVideoCounts(); } catch (e) { console.error(e); } };
