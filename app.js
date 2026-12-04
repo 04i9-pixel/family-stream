@@ -1,3 +1,29 @@
+// ===== COMPAT (added at the very top; nothing below was changed) =====
+// Lets older TV browsers (some Samsung / LG models) run the app: adds features they may be missing.
+(function () {
+  try {
+    if (!Element.prototype.replaceChildren) {
+      Element.prototype.replaceChildren = function () {
+        while (this.firstChild) this.removeChild(this.firstChild);
+        for (var i = 0; i < arguments.length; i++) { var n = arguments[i]; this.appendChild(typeof n === 'string' ? document.createTextNode(n) : n); }
+      };
+    }
+    if (!Array.prototype.flat) {
+      Array.prototype.flat = function (d) {
+        d = d === undefined ? 1 : d;
+        return d < 1 ? this.slice() : this.reduce(function (a, v) { return a.concat(Array.isArray(v) ? v.flat(d - 1) : v); }, []);
+      };
+    }
+    if (window.HTMLMediaElement) {
+      var _play = HTMLMediaElement.prototype.play;
+      HTMLMediaElement.prototype.play = function () {
+        var r = _play.apply(this, arguments);
+        return r && typeof r.catch === 'function' ? r : Promise.resolve(r);
+      };
+    }
+  } catch (e) {}
+})();
+
 // ===== CONFIG =====
 const SUPABASE_URL = 'https://lhsqnnieilouudduhfun.supabase.co';
 const SUPABASE_ANON_KEY = 'sb_publishable_Hwu5WtLxVGrYakxvGYL4Aw_eupSe1Z1';
@@ -616,3 +642,189 @@ function addVideoCounts() {
 }
 const _dashboardV3 = dashboard;
 dashboard = async function () { await _dashboardV3(); try { addVideoCounts(); } catch (e) { console.error(e); } };
+
+// =====================================================================
+// V4 ADD-ONS (added only). Fixes "videos and alerts not showing": a new Supabase project does not
+// let the public side read tables directly, so the old reads came back empty without any error.
+// The old reads still run first; these add a backup way that goes through database functions.
+// =====================================================================
+const _loadMediaV1 = loadMedia;
+loadMedia = async function () {
+  await _loadMediaV1();
+  window.__mediaErr = null;
+  if (!media || !media.length) {
+    try {
+      const r = await sb.rpc('app_media');
+      if (r.error) window.__mediaErr = r.error.message; else if (Array.isArray(r.data)) media = r.data;
+    } catch (e) { window.__mediaErr = e.message; }
+  }
+};
+
+function startAlertPollingRpc() {
+  clearInterval(window.__alertPoll2);
+  let since = null; const seen = new Set();
+  const handle = a => {
+    if (!a || seen.has(a.id)) return; seen.add(a.id);
+    if (!a.is_active || !me || me.is_parent) return;
+    if (a.target_profile_id && a.target_profile_id !== me.id) return;
+    if (window.__shownAlerts.some(s => s.text === a.message && Date.now() - s.at < 9000)) return;
+    if (a.stop_playback) { document.querySelectorAll('video').forEach(v => v.pause()); try { window.__yt && window.__yt.pauseVideo(); } catch (e) {} }
+    showAlertOverlay(a.message, a.speak_aloud);
+  };
+  sb.rpc('app_latest_alert').then(({ data, error }) => {
+    if (error) return;
+    if (data) { since = data.created_at; seen.add(data.id); } else since = '1970-01-01T00:00:00+00:00';
+    setAlertDot(true);
+  });
+  window.__alertPoll2 = setInterval(async () => {
+    if (!since) return;
+    const { data, error } = await sb.rpc('app_alerts_since', { since });
+    if (error) return;
+    setAlertDot(true);
+    (Array.isArray(data) ? data : []).forEach(a => { handle(a); if (a.created_at > since) since = a.created_at; });
+  }, 4000);
+}
+const _listenForAlertsV3 = listenForAlerts;
+listenForAlerts = function () { _listenForAlertsV3(); startAlertPollingRpc(); };
+const _leaveChannelV3 = leaveChannel;
+leaveChannel = function () { clearInterval(window.__alertPoll2); _leaveChannelV3(); };
+
+function noteMediaErr() {
+  const p = document.getElementById('v3-counts');
+  if (!p || !window.__mediaErr || (media && media.length)) return;
+  p.append(h('div', { class: 'ytmsg' }, '⚠️ The app could not read your video list (' + window.__mediaErr + '). Run the file setup-fix-visibility.sql in Supabase, then reload.'));
+}
+const _dashboardV3b = dashboard;
+dashboard = async function () { await _dashboardV3b(); try { noteMediaErr(); } catch (e) { console.error(e); } };
+
+// ---------- V4b: layout fallbacks for older TV browsers (added CSS only) ----------
+(function () {
+  const st = document.createElement('style'); st.id = 'v4-compat-style';
+  st.textContent = `
+.overlay{top:0;left:0;right:0;bottom:0}
+@supports not (aspect-ratio: 1 / 1){
+  .card .th{height:0;padding-top:56.25%}
+  .ytframe{height:0;padding-top:56.25%;position:relative}
+  .ytframe iframe,.ytframe>div{position:absolute;top:0;left:0;width:100%;height:100%}
+}`;
+  document.head.append(st);
+})();
+
+// =====================================================================
+// V5 ADD-ON (added only): a "System check" button on the parent dashboard.
+// It tests the real database, permissions, video list, alerts and YouTube lookup, and says what to fix.
+// =====================================================================
+function addSelfCheck() {
+  const quick = document.getElementById('v3-quickadd');
+  if (!quick || document.getElementById('v5-check')) return;
+  const out = h('div', { style: 'margin-top:10px' });
+  const note = h('div', { style: 'margin-top:12px;font-weight:700' });
+  const add = (state, text, fix) => out.append(h('div', { style: 'padding:7px 0;border-top:1px solid rgba(255,255,255,.08)' },
+    (state === 'ok' ? '✅ ' : state === 'bad' ? '❌ ' : '⚠️ ') + text,
+    fix ? h('div', { style: 'color:#ffd27a;font-size:14px;margin-top:3px' }, 'Fix: ' + fix) : ''));
+  let good = 0, total = 0;
+  const check = (state, text, fix) => { total++; if (state === 'ok') good++; add(state, text, fix); };
+  const missing = e => e && /does not exist|could not find|not found|schema cache|404/i.test(e.message || '');
+  const run = async btn => {
+    btn.disabled = true; btn.textContent = 'Checking…'; out.replaceChildren(); note.textContent = ''; good = 0; total = 0;
+    const call = (fn, args) => sb.rpc(fn, Object.assign({ pw: masterPw }, args || {}));
+    try {
+      let r = await sb.rpc('login_pin', { input_pin: '0000' });
+      check(r.error ? 'bad' : 'ok', r.error ? 'Kid PIN sign-in function is missing or broken (' + r.error.message + ')' : 'Kid PIN sign-in is installed', r.error ? 'Run ALL-IN-ONE.sql in the Supabase SQL Editor.' : '');
+      r = await call('admin_list_profiles');
+      check(r.error ? 'bad' : 'ok', r.error ? 'Parent tools failed (' + r.error.message + ')' : 'Parent tools work (' + (Array.isArray(r.data) ? r.data.length : 0) + ' profile(s) found)', r.error ? 'Run ALL-IN-ONE.sql.' : '');
+      r = await sb.from('media_items').select('id').limit(1);
+      check(r.error ? 'bad' : 'ok', r.error ? 'The app cannot read the video list directly (' + r.error.message + ')' : 'Video list can be read directly', r.error ? 'Run setup-fix-visibility.sql.' : '');
+      r = await sb.rpc('app_media');
+      check(r.error ? 'bad' : 'ok', r.error ? 'Backup video reader is missing' : 'Backup video reader works (' + (Array.isArray(r.data) ? r.data.length : 0) + ' video(s) in your list)', r.error ? 'Run setup-fix-visibility.sql.' : '');
+      r = await sb.from('attention_alerts').select('id').limit(1);
+      check(r.error ? 'bad' : 'ok', r.error ? 'The app cannot read alerts directly (' + r.error.message + ')' : 'Alerts can be read directly', r.error ? 'Run setup-fix-visibility.sql.' : '');
+      r = await sb.rpc('app_latest_alert');
+      check(r.error ? 'bad' : 'ok', r.error ? 'Backup alert reader is missing' : 'Backup alert reader works', r.error ? 'Run setup-fix-visibility.sql.' : '');
+      r = await call('admin_list_creators');
+      check(r.error ? 'bad' : 'ok', r.error ? 'YouTuber list is missing (' + r.error.message + ')' : 'YouTuber list works', r.error ? 'Run setup-creators.sql.' : '');
+      r = await call('admin_yt_fetch', { u: 'https://www.youtube.com/feeds/videos.xml?channel_id=UCBR8-60-B28hp2BmDPdntcQ' });
+      if (r.error) {
+        check('bad', missing(r.error) ? 'YouTube lookup helper is not installed' : 'YouTube lookup could not start (' + r.error.message + ')', missing(r.error) ? 'Run setup-youtube-sql.sql, and switch on pg_net under Database > Extensions.' : 'Switch on pg_net under Database > Extensions, then run setup-youtube-sql.sql.');
+      } else {
+        const rid = r.data; let res = null;
+        for (let i = 0; i < 18 && !res; i++) { await new Promise(x => setTimeout(x, i ? 1200 : 1800)); const q = await call('admin_yt_channel_from', { rid }); if (q.error) { res = { error: q.error.message }; } else if (q.data && q.data.ready) res = q.data; }
+        if (!res) check('bad', 'YouTube lookup sent a request but got no answer in 20 seconds', 'Switch on pg_net under Database > Extensions, wait a minute, and run the check again.');
+        else if (res.error) check('bad', 'YouTube lookup reached out but was refused: ' + res.error, 'YouTube may be blocking lookups from Supabase. Add creators by pasting individual video links instead, and tell Claude this message.');
+        else check('ok', 'YouTube answered, so adding a YouTuber should work');
+      }
+    } catch (e) { check('bad', 'The check stopped: ' + e.message, 'Reload the page and run it again.'); }
+    note.textContent = good === total ? 'All ' + total + ' checks passed.' : good + ' of ' + total + ' checks passed. Do the “Fix” lines above, reload, and run the check again.';
+    note.style.color = good === total ? '#5ad19a' : '#ffd27a';
+    btn.disabled = false; btn.textContent = 'Run check again';
+  };
+  const btn = h('button', { class: 'go', onclick: () => run(btn) }, 'Run check');
+  quick.parentNode.insertBefore(h('div', { class: 'box', id: 'v5-check' }, h('h3', {}, '🩺 System check'),
+    h('small', { style: 'color:#a9c5ca;display:block;margin-bottom:10px' }, 'Tests your real setup in about 20 seconds and tells you what to fix. It does not change or add anything.'), btn, out, note), quick.nextSibling);
+}
+const _dashboardV4b = dashboard;
+dashboard = async function () { await _dashboardV4b(); try { addSelfCheck(); } catch (e) { console.error(e); } };
+
+// =====================================================================
+// V6 ADD-ONS (added only): bigger, brighter thumbnails, a picture for videos that have none,
+// and "More from this creator" + "More to watch" under every video.
+// =====================================================================
+(function () {
+  const st = document.createElement('style'); st.id = 'v6-style';
+  st.textContent = `
+.grid{grid-template-columns:repeat(auto-fill,minmax(260px,1fr));gap:22px}
+@media (max-width:560px){.grid{grid-template-columns:repeat(2,minmax(0,1fr));gap:14px}}
+@media (min-width:1100px){.grid{grid-template-columns:repeat(auto-fill,minmax(310px,1fr))}}
+.card{border:1px solid rgba(255,255,255,.14)}
+.card .th{filter:saturate(1.15) contrast(1.06) brightness(1.05)}
+.card .th::before{content:"";position:absolute;left:0;right:0;bottom:0;height:45%;background:linear-gradient(180deg,transparent,rgba(0,0,0,.5))}
+.card .th::after{width:46px;height:46px;font-size:16px;background:rgba(0,0,0,.62);border:2px solid rgba(255,255,255,.85)}
+.card .tx div{font-size:1.05em}
+.thph{position:absolute;top:0;left:0;right:0;bottom:0;display:grid;place-items:center;font-size:64px;font-weight:800;color:rgba(255,255,255,.95);text-shadow:0 4px 18px rgba(0,0,0,.35)}
+.v6-sec{margin-top:26px}
+.v6-sec h3{margin:0 0 10px;font-size:20px;font-weight:800}
+.v6-row{display:flex;overflow-x:auto;padding:6px 2px 16px;-webkit-overflow-scrolling:touch}
+.v6-row .card{flex:0 0 250px;margin-right:14px}
+.v6-next{margin-top:18px}
+`;
+  document.head.append(st);
+})();
+
+function thumbFor(x) { return x.thumbnail_url || (ytId(x.video_url) ? 'https://i.ytimg.com/vi/' + ytId(x.video_url) + '/hqdefault.jpg' : ''); }
+function decorateThumbs(root) {
+  const grads = ['#ff7e5f,#feb47b', '#6a11cb,#2575fc', '#11998e,#38ef7d', '#ee0979,#ff6a00', '#396afc,#2948ff', '#f7971e,#ffd200'];
+  (root || document).querySelectorAll('.card').forEach(c => {
+    const th = c.querySelector('.th'); if (!th || th.querySelector('.thph')) return;
+    if (/url\(/.test(th.getAttribute('style') || '')) return;
+    const title = ((c.querySelector('.tx div') || {}).textContent || '?');
+    let sum = 0; for (let i = 0; i < title.length; i++) sum += title.charCodeAt(i);
+    th.style.backgroundImage = 'linear-gradient(135deg,' + grads[sum % grads.length] + ')';
+    th.append(h('span', { class: 'thph' }, title.trim().charAt(0).toUpperCase() || '▶'));
+  });
+}
+const _homeV5 = home;
+home = function (filter) { _homeV5(filter); try { decorateThumbs(document.getElementById('app')); } catch (e) {} };
+
+function miniCard(x) {
+  const t = thumbFor(x);
+  return h('button', { class: 'card', onclick: () => { try { window.__yt && window.__yt.destroy(); } catch (e) {} window.__yt = null; stopTimer(); play(x); } },
+    h('div', { class: 'th', style: t ? 'background-image:url("' + t.replace(/"/g, '') + '")' : '' }),
+    h('div', { class: 'tx' }, h('div', {}, x.title), h('small', {}, x.creator)));
+}
+function addMoreFrom(m) {
+  const wrap = document.querySelector('#app .wrap'); if (!wrap || document.getElementById('v6-more')) return;
+  const list = Array.isArray(media) ? media : [];
+  const same = list.filter(x => x.id !== m.id && x.creator === m.creator);
+  const other = list.filter(x => x.id !== m.id && x.creator !== m.creator);
+  const sec = (title, arr) => arr.length ? h('div', { class: 'v6-sec' }, h('h3', {}, title), h('div', { class: 'v6-row' }, ...arr.slice(0, 15).map(miniCard))) : null;
+  const all = list.filter(x => x.creator === m.creator); const i = all.findIndex(x => x.id === m.id);
+  const nxt = all.length > 1 ? all[(i + 1) % all.length] : null;
+  const box = h('div', { id: 'v6-more' },
+    nxt ? h('button', { class: 'go big v6-next', onclick: () => { try { window.__yt && window.__yt.destroy(); } catch (e) {} window.__yt = null; stopTimer(); play(nxt); } }, '▶ Next from ' + m.creator) : null,
+    sec('More from ' + m.creator, same), sec('More to watch', other));
+  wrap.append(box); decorateThumbs(box);
+}
+const _playV5 = play;
+play = function (m) { const r = _playV5(m); if (!ytId(m.video_url)) addMoreFrom(m); return r; };
+const _playYouTubeV5 = playYouTube;
+playYouTube = async function (m, yid) { await _playYouTubeV5(m, yid); addMoreFrom(m); };
