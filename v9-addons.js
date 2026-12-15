@@ -273,6 +273,53 @@
     var pb = [].slice.call(wrap.querySelectorAll('.box')).filter(function (b) { return inner(b) === 'Profiles and codes'; })[0];
     if (pb && pb.nextSibling) { wrap.insertBefore(bed, pb.nextSibling); wrap.insertBefore(hist, bed.nextSibling); }
     else { wrap.append(bed); wrap.append(hist); }
+
+    // ---- Tabs (safety net: "Everything" tab shows the dashboard exactly as before; any error shows everything) ----
+    if (/[?&]notabs=1/.test(location.search)) return;
+    try {
+      var norm = function (t) { return String(t || '').toLowerCase().replace(/[^a-z ]/g, ' ').replace(/\s+/g, ' ').trim(); };
+      var classify = function (title) {
+        var t = norm(title);
+        if (t.indexOf('glance') >= 0) return 'always';
+        if (t.indexOf('profile') >= 0 || t.indexOf('bedtime') >= 0) return 'profiles';
+        if (t.indexOf('history') >= 0) return 'history';
+        if (t.indexOf('request') >= 0) return 'requests';
+        if (t.indexOf('add anything') >= 0 || t.indexOf('quick add') >= 0 || t.indexOf('creator') >= 0 || t.indexOf('media') >= 0 || t.indexOf('video') >= 0) return 'videos';
+        return 'tools';
+      };
+      var pendingAll = reqs.filter(function (r) { return r.status === 'pending'; }).length;
+      var TABS = [['all', 'Everything'], ['profiles', 'Profiles'], ['history', 'History'], ['requests', 'Requests' + (pendingAll ? ' (' + pendingAll + ')' : '')], ['videos', 'Videos'], ['tools', 'Tools']];
+      var cur = 'all'; try { cur = localStorage.getItem('fs-v9-tab') || 'all'; } catch (x) {}
+      if (!TABS.some(function (t) { return t[0] === cur; })) cur = 'all';
+      var showAll = function () { [].slice.call(wrap.children).forEach(function (b) { if (b.classList && b.classList.contains('box')) b.style.display = ''; }); };
+      var applyTab = function (el) {
+        if (!el.classList || !el.classList.contains('box') || el.id === 'v9-glance') return;
+        var k = el.getAttribute('data-v9tab');
+        if (!k) { k = classify((el.querySelector('h3') || {}).textContent); el.setAttribute('data-v9tab', k); }
+        el.style.display = (cur === 'all' || k === 'always' || k === cur) ? '' : 'none';
+      };
+      var bar = h('div', { class: 'row', id: 'v9-tabs', style: 'margin:0 0 12px' });
+      var paintTabs = function () {
+        bar.replaceChildren.apply(bar, TABS.map(function (t) {
+          return h('button', { class: 'mini' + (t[0] === cur ? ' go' : ''), onclick: function () {
+            cur = t[0]; try { localStorage.setItem('fs-v9-tab', cur); } catch (x) {}
+            try { [].slice.call(wrap.children).forEach(applyTab); paintTabs(); window.scrollTo(0, 0); }
+            catch (err) { showAll(); }
+          } }, t[1]);
+        }));
+      };
+      paintTabs();
+      var topbarEl = wrap.querySelector('.bar');
+      if (topbarEl && topbarEl.nextSibling) wrap.insertBefore(bar, topbarEl.nextSibling); else wrap.insertBefore(bar, wrap.firstChild);
+      [].slice.call(wrap.children).forEach(applyTab);
+      // boxes that other parts of the app add a moment later are sorted into tabs too
+      if (window.MutationObserver) new MutationObserver(function (muts) {
+        try { muts.forEach(function (m) { [].slice.call(m.addedNodes).forEach(function (n) { if (n.parentNode === wrap) applyTab(n); }); }); } catch (err) { showAll(); }
+      }).observe(wrap, { childList: true });
+    } catch (err) {
+      console.error('tabs skipped, showing everything', err);
+      try { [].slice.call(wrap.querySelectorAll('.box')).forEach(function (b) { b.style.display = ''; }); var tb = document.getElementById('v9-tabs'); if (tb) tb.remove(); } catch (x) {}
+    }
   }
   } catch (e) { console.error('v9 add-ons skipped (app runs as before):', e); }
 })();
