@@ -1,0 +1,278 @@
+// v9-addons.js  (ADD-ONLY)
+// Loads after app.js. It does not change any line of app.js. It adds:
+//  1. Kids can ask for a YouTuber, a playlist or show, a topic, or bonus minutes
+//  2. A "Times up" screen button to ask for bonus minutes
+//  3. Watch history (which child, video, device, how long, when) kept forever
+//  4. Bedtime lock screen that greets the child by name ("Goodnight, Lincoln!")
+//  5. Parent dashboard: Today at a glance, new requests with bonus minutes you choose,
+//     Bedtime settings per child, and Watch history
+(function () {
+  'use strict';
+  // Safe mode: open the app with ?safe=1 on the end of the address to run WITHOUT these add-ons.
+  if (/[?&]safe=1/.test(location.search)) return;
+  try {
+
+  var _rpc = sb.rpc.bind(sb);
+  var TZ = 'America/Chicago';
+
+  // ---------- small helpers ----------
+  function chiDate() { try { return new Date().toLocaleDateString('en-CA', { timeZone: TZ }); } catch (e) { return new Date().toISOString().slice(0, 10); } }
+  function chiHM() {
+    try { return new Date().toLocaleTimeString('en-GB', { timeZone: TZ, hour: '2-digit', minute: '2-digit', hourCycle: 'h23' }); }
+    catch (e) { var d = new Date(); return ('0' + d.getHours()).slice(-2) + ':' + ('0' + d.getMinutes()).slice(-2); }
+  }
+  function chiWhen(iso) {
+    try { return new Date(iso).toLocaleString('en-US', { timeZone: TZ, month: 'short', day: 'numeric', hour: 'numeric', minute: '2-digit' }); }
+    catch (e) { return String(iso || ''); }
+  }
+  function hm(t) { return t ? String(t).slice(0, 5) : ''; }
+  function inWindow(now, s, e) {
+    if (!s || !e || s === e) return false;
+    return s < e ? (now >= s && now < e) : (now >= s || now < e);
+  }
+  function pauseEverything() {
+    try { document.querySelectorAll('video').forEach(function (v) { try { v.pause(); } catch (x) {} }); } catch (x) {}
+    try { window.__yt && window.__yt.pauseVideo(); } catch (x) {}
+    try { stopTimer(); } catch (x) {}
+  }
+
+  // ---------- 0. parents' request list: old box keeps showing only YouTuber requests ----------
+  // (so the existing ✓ button never approves a bonus request without giving minutes)
+  sb.rpc = function (fn, args) {
+    if (fn === 'admin_list_requests') {
+      return Promise.resolve(_rpc('admin_list_requests_v2', args)).then(function (r) {
+        if (r && r.error) return _rpc('admin_list_requests', args);
+        return Object.assign({}, r, { data: (r.data || []).filter(function (x) { return x.kind === 'creator'; }) });
+      });
+    }
+    return _rpc(fn, args);
+  };
+
+  // ---------- 1. kids: ask for a YouTuber / playlist or show / topic / bonus minutes ----------
+  var _req = requestScreen;
+  requestScreen = function () {
+    _req();
+    try {
+      var box = document.querySelector('#app .box'); if (!box) return;
+      var ins = box.querySelectorAll('input'), name = ins[0], url = ins[1], why = ins[2];
+      var oldSend = box.querySelector('button.go'), msg = box.querySelector('.err');
+      var title = document.querySelector('#app .bar h2');
+      var kinds = [['creator', 'YouTuber'], ['playlist', 'Playlist or show'], ['topic', 'Topic'], ['bonus', 'Bonus minutes']];
+      var cfg = {
+        creator: { t: 'Request a YouTuber', n: 'Creator name', u: 'Channel or video link (optional)', w: 'Why do you like them? (optional)' },
+        playlist: { t: 'Ask for a playlist or show', n: 'Name of the playlist or show', u: 'Link (optional)', w: 'Why do you want it? (optional)' },
+        topic: { t: 'Ask for a topic', n: 'Topic (like dinosaurs or trains)', u: '', w: 'Anything else? (optional)' },
+        bonus: { t: 'Ask for bonus minutes', n: '', u: '', w: 'Why do you want more time? (optional)' }
+      };
+      var kind = 'creator';
+      var chips = h('div', { class: 'row' });
+      var apply = function (k) {
+        kind = k; var c = cfg[k];
+        if (title) title.textContent = c.t;
+        name.placeholder = c.n; url.placeholder = c.u; why.placeholder = c.w;
+        name.style.display = c.n ? '' : 'none'; url.style.display = c.u ? '' : 'none';
+        Array.prototype.forEach.call(chips.children, function (b) { b.classList.toggle('go', b.getAttribute('data-k') === k); });
+        if (msg) msg.textContent = '';
+      };
+      kinds.forEach(function (p) { chips.append(h('button', { class: 'mini', 'data-k': p[0], onclick: function () { apply(p[0]); } }, p[1])); });
+      var send = h('button', { class: 'go', onclick: async function () {
+        if (kind !== 'bonus' && !name.value.trim()) { msg.textContent = 'Add a name first.'; return; }
+        send.disabled = true;
+        var r = await _rpc('submit_request_v2', { input_pin: sessionPin, k: kind, cname: name.value.trim(), curl: url.value.trim(), why: why.value.trim() });
+        if (r.error) { msg.textContent = sessionPin ? (r.error.message || 'Could not send. Try again.') : 'Sign in with a child PIN to send a request.'; send.disabled = false; return; }
+        show(h('div', { class: 'wrap pin' }, h('h1', {}, 'Request sent'),
+          h('p', {}, kind === 'bonus' ? 'A parent will decide about bonus minutes.' : 'A parent will take a look.'),
+          h('button', { class: 'go', onclick: function () { home(); } }, 'Back to videos')));
+      } }, 'Send request');
+      oldSend.replaceWith(send);
+      box.prepend(chips);
+      apply('creator');
+    } catch (e) { console.error(e); }
+  };
+
+  // ---------- 2. "That's all for today" screen: ask for bonus minutes ----------
+  var _tu = timesUp;
+  timesUp = function () {
+    _tu();
+    try {
+      var w = document.querySelector('#app .wrap'); if (!w || !sessionPin) return;
+      var b = h('button', { style: 'margin-top:12px', onclick: async function () {
+        b.disabled = true;
+        var r = await _rpc('submit_request_v2', { input_pin: sessionPin, k: 'bonus', cname: '', curl: '', why: '' });
+        b.textContent = r.error ? 'Could not send. Try again.' : 'Asked! A parent will decide.';
+        if (r.error) b.disabled = false;
+      } }, 'Ask for bonus minutes');
+      w.append(h('div', {}, b));
+    } catch (e) { console.error(e); }
+  };
+
+  // ---------- 3. watch history (kept forever) ----------
+  var logSess = null;
+  function isPlaying() {
+    var v = document.querySelector('#app video');
+    if (v && !v.paused && !v.ended) return true;
+    try { if (window.__yt && window.__yt.getPlayerState && window.__yt.getPlayerState() === 1) return true; } catch (e) {}
+    return false;
+  }
+  function flushLog(s) {
+    s = s || logSess;
+    if (s && s.wid && s.secs > s.sent) { s.sent = s.secs; Promise.resolve(_rpc('log_watch_seconds', { pid: s.pid, wid: s.wid, secs: s.secs })).catch(function () {}); }
+  }
+  function endLog() { if (!logSess) return; flushLog(); clearInterval(logSess.tick); logSess = null; }
+  async function beginLog(title, creator) {
+    try {
+      if (!me || me.is_parent || !me.id) return;
+      if (logSess && logSess.title === title && Date.now() - logSess.t0 < 4000) return;
+      endLog();
+      var s = { wid: null, secs: 0, sent: 0, pid: me.id, title: title, t0: Date.now(), gone: 0, ticks: 0, tick: null };
+      logSess = s;
+      s.tick = setInterval(function () {
+        if (!document.querySelector('#app video, #app iframe')) { s.gone++; if (s.gone >= 2) { flushLog(s); clearInterval(s.tick); if (logSess === s) logSess = null; } return; }
+        s.gone = 0;
+        if (isPlaying()) s.secs += 5;
+        s.ticks++; if (s.ticks % 6 === 0) flushLog(s);
+      }, 5000);
+      var r = await _rpc('log_watch_v2', { pid: s.pid, title: title || '', creator: creator || '', did: getDeviceId(), dname: defaultDeviceName() });
+      s.wid = r && r.data ? r.data : null;
+    } catch (e) { console.error(e); }
+  }
+  document.addEventListener('visibilitychange', function () { if (document.hidden) flushLog(); });
+  window.addEventListener('pagehide', function () { flushLog(); });
+
+  var _play = play;
+  play = function (m) { var r = _play(m); try { if (!ytId(m.video_url) && document.querySelector('#app video')) beginLog(m.title, m.creator); } catch (e) {} return r; };
+  var _pyt = playYouTube;
+  playYouTube = async function (m, yid) { await _pyt(m, yid); try { beginLog(m.title, m.creator); } catch (e) {} };
+  var _live = playLive;
+  playLive = function () { var r = _live(); try { if (document.querySelector('#app video')) beginLog('Live TV', ''); } catch (e) {} return r; };
+
+  // ---------- 4. bedtime lock screen ----------
+  function checkBedtime() {
+    var ov = document.getElementById('v9-bed');
+    var active = false;
+    try {
+      active = !!(me && !me.is_parent && sessionPin && !me.bedtime_override && inWindow(chiHM(), hm(me.quiet_start), hm(me.quiet_end)));
+    } catch (e) {}
+    if (!active) { if (ov) ov.remove(); return; }
+    pauseEverything();
+    if (ov) return;
+    var pw = h('input', { type: 'password', placeholder: 'Parent password', style: 'max-width:260px' }), err = h('div', { class: 'err' });
+    var row = h('div', { class: 'row hide', style: 'justify-content:center' }, pw, h('button', { class: 'go', onclick: async function () {
+      var r = await _rpc('admin_set_bedtime_override', { pw: pw.value, pid: me.id, on_: true });
+      if (r.error) { err.textContent = 'That password did not match.'; return; }
+      me = Object.assign({}, me, { bedtime_override: true }); checkBedtime();
+    } }, 'Allow'));
+    ov = h('div', { class: 'overlay', id: 'v9-bed', style: 'z-index:60;background:#0b1f26' },
+      h('div', { style: 'font-size:72px' }, '🌙'),
+      h('h1', {}, 'Goodnight, ' + (me.name || 'friend') + '!'),
+      h('div', {}, 'It’s bedtime. See you tomorrow!'),
+      h('button', { class: 'mini', onclick: function () { row.classList.toggle('hide'); } }, 'Parent'), row, err);
+    document.body.append(ov);
+  }
+  var bedTicks = 0;
+  setInterval(async function () {
+    try {
+      bedTicks++;
+      if (me && !me.is_parent && sessionPin && bedTicks % 3 === 0) await refreshMe();
+      checkBedtime();
+    } catch (e) {}
+  }, 20000);
+  var _homeV9 = home;
+  home = function (f) { _homeV9(f); try { checkBedtime(); } catch (e) {} };
+
+  // ---------- 5. parent dashboard additions ----------
+  var _dash = dashboard;
+  dashboard = async function () { await _dash(); try { await decorateV9(); } catch (e) { console.error(e); } };
+
+  async function decorateV9() {
+    var wrap = document.querySelector('#app .wrap'); if (!wrap || document.getElementById('v9-glance')) return;
+    var call = async function (fn, a) { var r = await _rpc(fn, Object.assign({ pw: masterPw }, a || {})); if (r.error) throw r.error; return r.data; };
+    var profs = [], reqs = [], acts = [];
+    try {
+      var out = await Promise.all([call('admin_list_profiles'), call('admin_list_requests_v2'), call('admin_activity', { lim: 100 })]);
+      profs = out[0] || []; reqs = out[1] || []; acts = out[2] || [];
+    } catch (e) { console.error(e); return; }
+    wrap = document.querySelector('#app .wrap'); if (!wrap || document.getElementById('v9-glance')) return;
+    var grey = 'color:var(--dim)';
+    var inner = function (b) { return (b.querySelector('h3') || {}).textContent || ''; };
+
+    // Today at a glance
+    var today = chiDate(), pending = reqs.filter(function (r) { return r.status === 'pending'; }).length;
+    var glance = h('div', { class: 'box', id: 'v9-glance' }, h('h3', {}, 'Today at a glance'),
+      profs.map(function (p) {
+        var fresh = p.last_watched_date === today;
+        var used = fresh ? (p.minutes_watched_today || 0) : 0, bonus = fresh ? (p.bonus_minutes_today || 0) : 0;
+        var lim = (isWeekend() ? p.weekend_limit_minutes : p.weekday_limit_minutes) + bonus;
+        var last = acts.filter(function (a) { return a.profile_name === p.name; })[0];
+        return h('div', { style: 'margin-bottom:6px' }, h('b', {}, p.name), ' ' + used + ' of ' + (lim >= 9000 ? 'unlimited' : lim + ' min'),
+          last ? h('small', { style: 'display:block;' + grey }, 'Last: ' + (last.title || 'a video') + ' · ' + chiWhen(last.started_at)) : '');
+      }),
+      h('div', { style: 'margin-top:6px' }, pending ? pending + ' request' + (pending === 1 ? '' : 's') + ' waiting' : 'No requests waiting'));
+
+    // New kinds of requests (playlist, topic, bonus minutes)
+    var others = reqs.filter(function (r) { return r.kind !== 'creator' && r.status === 'pending'; });
+    var reqBox = null;
+    if (others.length) {
+      var label = { playlist: 'Playlist or show', topic: 'Topic', bonus: 'Bonus minutes' };
+      reqBox = h('div', { class: 'box', id: 'v9-reqs' }, h('h3', {}, 'More requests'),
+        h('small', { style: grey }, 'For playlists and topics, add the videos with “Add anything”, then tap ✓. For bonus minutes, you choose the amount.'),
+        h('table', {}, others.map(function (r) {
+          var mins = h('input', { type: 'number', value: 15, min: 1, max: 600, style: 'width:80px' });
+          var act = async function (status) {
+            try { await call('admin_set_request_v2', { rid: r.id, status: status, mins: r.kind === 'bonus' && status === 'approved' ? +mins.value : null }); dashboard(); }
+            catch (e) { alert(e.message); }
+          };
+          return h('tr', {},
+            h('td', {}, h('b', {}, r.kind === 'bonus' ? 'Bonus minutes' : r.creator_name), h('br'),
+              h('small', {}, (r.who || 'Someone') + ' · ' + (label[r.kind] || r.kind) + (r.reason ? ' · ' + r.reason : '')),
+              r.url ? h('div', {}, h('a', { href: r.url, target: '_blank', rel: 'noopener', style: 'color:var(--gold)' }, 'link')) : ''),
+            h('td', {}, r.kind === 'bonus' ? h('div', {}, mins, ' min') : '',
+              h('div', { style: 'margin-top:6px' }, h('button', { class: 'mini go', onclick: function () { act('approved'); } }, '✓'), ' ',
+                h('button', { class: 'mini', onclick: function () { act('denied'); } }, '✗'))));
+        })));
+    }
+
+    var first = wrap.querySelector('.box');
+    if (first) { wrap.insertBefore(glance, first); if (reqBox) wrap.insertBefore(reqBox, first); }
+    else { wrap.append(glance); if (reqBox) wrap.append(reqBox); }
+
+    // Bedtime per child
+    var bed = h('div', { class: 'box', id: 'v9-bedtime' }, h('h3', {}, 'Bedtime'),
+      h('small', { style: grey }, 'The screen locks with “Goodnight, name!” between these times (Central time). Clear both boxes to turn bedtime off for that child. “Allow tonight” lets one child keep watching until you turn it back on.'),
+      profs.map(function (p) {
+        var s = h('input', { type: 'time', value: hm(p.quiet_start), style: 'width:130px' }), e = h('input', { type: 'time', value: hm(p.quiet_end), style: 'width:130px' });
+        var on = !!(p.quiet_start && p.quiet_end);
+        return h('div', { class: 'box', style: 'background:var(--surf2)' },
+          h('b', {}, p.name), h('small', { style: 'display:block;' + grey }, on ? 'Bedtime on' + (p.bedtime_override ? ' · allowed past bedtime' : '') : 'Bedtime off'),
+          h('div', { class: 'row', style: 'margin-top:8px;align-items:center' }, 'From', s, 'to', e,
+            h('button', { class: 'mini go', onclick: async function () {
+              if (!!s.value !== !!e.value) return alert('Fill in both times, or clear both to turn bedtime off.');
+              try { await call('admin_set_quiet', { pid: p.id, qs: s.value, qe: e.value }); dashboard(); } catch (x) { alert(x.message); }
+            } }, 'Save'),
+            on ? h('button', { class: 'mini' + (p.bedtime_override ? ' go' : ''), onclick: async function () {
+              try { await call('admin_set_bedtime_override', { pid: p.id, on_: !p.bedtime_override }); dashboard(); } catch (x) { alert(x.message); }
+            } }, p.bedtime_override ? 'Allowed (tap to turn bedtime back on)' : 'Allow tonight') : ''));
+      }));
+
+    // Watch history
+    var shown = 25;
+    var tbl = h('table', {});
+    var more = h('button', { class: 'mini', onclick: function () { shown += 25; paint(); } }, 'Show more');
+    var paint = function () {
+      tbl.replaceChildren.apply(tbl, acts.slice(0, shown).map(function (a) {
+        var m = a.seconds >= 60 ? Math.round(a.seconds / 60) + ' min' : (a.seconds > 0 ? 'under 1 min' : '');
+        return h('tr', {}, h('td', {}, h('b', {}, a.profile_name || 'Someone'), ' · ' + (a.title || 'a video'),
+          h('small', { style: 'display:block;' + grey }, [a.creator, a.device_name, m, chiWhen(a.started_at)].filter(Boolean).join(' · '))));
+      }));
+      more.style.display = shown >= acts.length ? 'none' : '';
+    };
+    var hist = h('div', { class: 'box', id: 'v9-history' }, h('h3', {}, 'Watch history'),
+      acts.length ? '' : h('small', { style: grey }, 'Nothing yet. It fills in as the kids watch.'), tbl, more);
+    paint();
+
+    var pb = [].slice.call(wrap.querySelectorAll('.box')).filter(function (b) { return inner(b) === 'Profiles and codes'; })[0];
+    if (pb && pb.nextSibling) { wrap.insertBefore(bed, pb.nextSibling); wrap.insertBefore(hist, bed.nextSibling); }
+    else { wrap.append(bed); wrap.append(hist); }
+  }
+  } catch (e) { console.error('v9 add-ons skipped (app runs as before):', e); }
+})();
