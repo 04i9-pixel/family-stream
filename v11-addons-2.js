@@ -1,0 +1,168 @@
+/* Family Stream v12 add-ons (added only; nothing in app.js is edited).
+   Look changes (calm mode, single login box) stay OFF until you approve them.
+   Preview on one device: open the app with ?preview=calm,login  (turn off with ?preview=off) */
+(function () {
+  const ENABLED = { calm: true, login: true }; // approved by Chelsea
+
+  /* ---------- preview switch ---------- */
+  try {
+    const q = new URLSearchParams(location.search).get('preview');
+    if (q !== null) localStorage.setItem('fs-v12-preview', q === 'off' ? '' : q);
+  } catch (e) {}
+  const flags = Object.assign({}, ENABLED);
+  const on = (k) => { try { return flags[k] || (localStorage.getItem('fs-v12-preview') || '').split(',').includes(k); } catch (e) { return flags[k]; } };
+  const call = (fn, a) => sb.rpc(fn, Object.assign({ pw: masterPw }, a || {})).then((r) => { if (r.error) throw r.error; return r.data; });
+
+  /* ---------- 1. kids never see held (AI / needs-review) or too-advanced videos ---------- */
+  const _loadMedia = loadMedia;
+  loadMedia = async function () {
+    await _loadMedia.apply(this, arguments);
+    if (me && !me.is_parent) {
+      media = (media || []).filter((m) => !m.held && (me.level == null || (m.min_level || 1) <= me.level));
+    }
+  };
+
+  /* ---------- 2. YouTube lock for kids: no fullscreen/keyboard, no title or logo links, no end-screen hopping ---------- */
+  const _playYouTube = playYouTube;
+  playYouTube = async function (m, yid) {
+    const kid = me && !me.is_parent;
+    if (kid) {
+      try {
+        await loadYT();
+        if (!YT.Player.__v12) {
+          const Orig = YT.Player;
+          const W = function (el, opts) {
+            opts = opts || {}; opts.playerVars = Object.assign({}, opts.playerVars, { fs: 0, disablekb: 1, rel: 0, iv_load_policy: 3, cc_load_policy: 0 });
+            opts.events = opts.events || {};
+            const prev = opts.events.onStateChange;
+            opts.events.onStateChange = (ev) => { if (ev.data === 0) { try { ev.target.stopVideo(); } catch (e) {} } if (prev) prev(ev); };
+            return new Orig(el, opts);
+          };
+          W.__v12 = true; Object.keys(Orig).forEach((k) => { W[k] = Orig[k]; }); W.prototype = Orig.prototype;
+          YT.Player = W;
+        }
+      } catch (e) {}
+    }
+    const r = await _playYouTube.apply(this, arguments);
+    if (kid) setTimeout(shieldPlayer, 400);
+    return r;
+  };
+  function shieldPlayer() {
+    const frame = document.querySelector('#app .ytframe') || document.querySelector('#app .wrap div[style*="aspect-ratio"]');
+    if (!frame || frame.querySelector('.v12-shield')) return;
+    frame.style.position = 'relative';
+    const mk = (css) => { const d = document.createElement('div'); d.className = 'v12-shield'; d.style.cssText = 'position:absolute;z-index:5;background:transparent;' + css; return d; };
+    frame.append(mk('top:0;left:0;right:0;height:64px'), mk('bottom:0;right:0;width:130px;height:46px'));
+    const f = frame.querySelector('iframe');
+    if (f && f.src && f.src.indexOf('enablejsapi') < 0 && f.src.indexOf('fs=0') < 0) f.src += '&fs=0&disablekb=1';
+  }
+
+  /* ---------- 3. parent dashboard: held-video review + ideas box ---------- */
+  const _dashboard = dashboard;
+  dashboard = async function () {
+    const r = await _dashboard.apply(this, arguments);
+    try { addDashBoxes(); } catch (e) { console.error(e); }
+    return r;
+  };
+  function addDashBoxes() {
+    const wrap = document.querySelector('#app .wrap'); if (!wrap) return;
+    const first = wrap.querySelector('.box');
+    [lookBox, heldBox, ideasBox].forEach((fn) => { const b = fn(); if (b && !document.getElementById(b.id)) { first ? wrap.insertBefore(b, first) : wrap.append(b); } });
+  }
+  function swap(id, fn) { const old = document.getElementById(id); if (old) old.replaceWith(fn()); }
+
+  function heldBox() {
+    const items = (media || []).filter((m) => m.held);
+    const ai = items.filter((m) => m.held_reason === 'Looks AI-generated');
+    const rows = items.map((m) => h('tr', {},
+      h('td', {}, h('div', {}, m.title), h('small', { style: 'color:var(--dim)' }, m.creator + ' · ' + (m.held_reason || 'Held'))),
+      h('td', {}, h('button', { class: 'mini', onclick: async () => { try { await call('admin_set_held', { mid: m.id, hold: false }); await loadMedia(); swap('v12-held', heldBox); } catch (e) { alert(e.message); } } }, 'Keep'),
+        ' ', h('button', { class: 'mini bad', onclick: async () => { if (!confirm('Delete ' + m.title + '?')) return; try { await call('admin_delete_media', { mid: m.id }); await loadMedia(); swap('v12-held', heldBox); } catch (e) { alert(e.message); } } }, 'Delete'))));
+    return h('div', { class: 'box', id: 'v12-held' }, h('h3', {}, '🧹 Held videos (' + items.length + ')'),
+      h('small', { style: 'display:block;color:var(--dim);margin-bottom:8px' }, 'Kids cannot see these. The background check holds anything that looks AI-made or needs a look.'),
+      ai.length ? h('div', { class: 'row' }, h('button', { class: 'bad', onclick: async () => { if (!confirm('Delete all ' + ai.length + ' AI-looking videos?')) return; try { for (const m of ai) await call('admin_delete_media', { mid: m.id }); await loadMedia(); swap('v12-held', heldBox); } catch (e) { alert(e.message); } } }, 'Delete all ' + ai.length + ' AI-looking')) : '',
+      items.length ? h('table', {}, ...rows) : h('small', {}, 'Nothing held right now.'));
+  }
+
+  const promptFor = (title, details) =>
+    'I have a private family streaming web app (GitHub Pages + Supabase project lhsqnnieilouudduhfun). Files: index.html, app.js, v9-addons-11.js, v12-addons.js.\n' +
+    'Rules: only ADD code (preferably in a new add-on file); do not change how the app looks without showing me first; show me any database change before running it; give me exact step-by-step upload instructions.\n' +
+    'Feature I want: ' + title + (details ? '\nDetails: ' + details : '');
+  function copy(text) {
+    if (navigator.clipboard && navigator.clipboard.writeText) return navigator.clipboard.writeText(text).then(() => toast('Copied. Paste it into a new chat.'));
+    const t = document.createElement('textarea'); t.value = text; document.body.append(t); t.select(); try { document.execCommand('copy'); toast('Copied. Paste it into a new chat.'); } catch (e) {} t.remove();
+  }
+  function ideasBox() {
+    const title = h('input', { placeholder: 'A feature or change you want' }), det = h('input', { placeholder: 'Details (optional)' });
+    const list = h('div', {}, h('small', {}, 'Loading ideas…'));
+    const draw = async () => {
+      try {
+        const ideas = await call('admin_list_ideas');
+        list.replaceChildren(...(ideas.length ? ideas.map((i) => h('div', { style: 'border-top:1px solid var(--surf2);padding:8px 0' },
+          h('div', {}, i.title), i.details ? h('small', { style: 'color:var(--dim)' }, i.details) : '',
+          h('div', { class: 'row', style: 'margin:6px 0 0' },
+            (() => { const s = h('select', { style: 'width:auto' }, ...['idea', 'planned', 'done', 'dropped'].map((x) => h('option', { value: x, ...(x === i.status ? { selected: '' } : {}) }, x))); s.addEventListener('change', () => call('admin_set_idea_status', { fid: i.id, st: s.value }).catch((e) => alert(e.message))); return s; })(),
+            h('button', { class: 'mini', onclick: () => copy(promptFor(i.title, i.details)) }, 'Copy request for Claude')))) : [h('small', {}, 'No ideas yet.')]));
+      } catch (e) { list.textContent = 'Could not load ideas: ' + e.message; }
+    };
+    const save = h('button', { class: 'go', onclick: async () => { if (!title.value.trim()) return; try { await call('admin_add_idea', { t: title.value.trim(), d: det.value.trim() || null }); copy(promptFor(title.value.trim(), det.value.trim())); title.value = ''; det.value = ''; draw(); } catch (e) { alert(e.message); } } }, 'Save idea + copy request');
+    const box = h('div', { class: 'box', id: 'v12-ideas' }, h('h3', {}, '💡 Ideas & feature requests'),
+      h('small', { style: 'display:block;color:var(--dim);margin-bottom:8px' }, 'Save an idea, then paste the copied request into a new chat to get the code.'), title, h('br'), det, h('div', { class: 'row', style: 'margin-top:8px' }, save), list);
+    draw();
+    return box;
+  }
+
+  /* ---------- 4. calm mode (OFF until approved): muted, Disney-soft thumbnails ---------- */
+  function applyCalm() {
+    const ex = document.getElementById('v12-calm');
+    if (!on('calm')) { if (ex) ex.remove(); return; }
+    if (ex) return;
+    const st = document.createElement('style'); st.id = 'v12-calm';
+    st.textContent = '.card .th,.card img,#app img{filter:saturate(.45) brightness(.88) contrast(.92) sepia(.1)!important}' +
+      '.card,.card .th,button{box-shadow:none!important;text-shadow:none!important}' +
+      '.card .th::before{background:none!important}*{animation-iteration-count:1!important}';
+    document.head.append(st);
+  }
+  applyCalm();
+
+  /* ---------- 5. one login box (OFF until approved): type the PIN or the parent password right in it ---------- */
+  function enhanceLogin() {
+    const pill = document.querySelector('#app .pin .pill'); if (!pill || document.getElementById('v12-code')) return;
+    const inp = h('input', { id: 'v12-code', type: 'password', autocomplete: 'off', placeholder: 'Enter your 4-digit PIN', 'aria-label': 'PIN or parent password', style: 'text-align:center;max-width:300px;margin:0 auto' });
+    let t = null;
+    const submit = () => {
+      const v = inp.value.trim(); if (!v) return;
+      if (/^\d{4}$/.test(v)) { v.split('').forEach((d) => { const k = document.querySelector('.keys button[aria-label="' + d + '"]'); if (k) k.click(); }); inp.value = ''; return; }
+      masterScreen();
+      const pw = document.querySelector('#app input[type=password]'), go = document.querySelector('#app button.go');
+      if (pw && go) { pw.value = v; go.click(); }
+    };
+    inp.addEventListener('keydown', (e) => { e.stopPropagation(); if (e.key === 'Enter') { clearTimeout(t); submit(); } });
+    inp.addEventListener('input', () => { clearTimeout(t); if (/^\d{4}$/.test(inp.value)) t = setTimeout(submit, 700); });
+    pill.replaceWith(inp);
+  }
+  const _loginScreen = loginScreen;
+  loginScreen = function () { _loginScreen.apply(this, arguments); if (on('login')) enhanceLogin(); };
+
+  /* ---------- saved switches (uses your existing get_flags / admin_set_flag) ---------- */
+  sb.rpc('get_flags').then((r) => {
+    if (!r || !r.data) return;
+    ['calm', 'login'].forEach((k) => { if (typeof r.data[k] === 'boolean') flags[k] = r.data[k]; });
+    applyCalm(); if (on('login')) enhanceLogin();
+  });
+  function lookBox() {
+    const mk = (k, label) => {
+      const b = h('button', {});
+      const paint = () => { b.textContent = label + ': ' + (flags[k] ? 'ON' : 'OFF'); b.className = 'mini' + (flags[k] ? ' go' : ''); };
+      paint();
+      b.addEventListener('click', async () => {
+        try { await call('admin_set_flag', { flag: k, val: !flags[k] }); flags[k] = !flags[k]; paint(); applyCalm(); toast(label + (flags[k] ? ' is on.' : ' is off.') + (k === 'login' ? ' Shows next time the login screen opens.' : '')); }
+        catch (e) { alert(e.message); }
+      });
+      return b;
+    };
+    return h('div', { class: 'box', id: 'v12-look' }, h('h3', {}, '🌙 Look settings'),
+      h('small', { style: 'display:block;color:var(--dim);margin-bottom:8px' }, 'Calm mode mutes thumbnails. One login box lets you type the PIN or parent password right in the login box.'),
+      h('div', { class: 'row' }, mk('calm', 'Calm mode'), mk('login', 'One login box')));
+  }
+})();
