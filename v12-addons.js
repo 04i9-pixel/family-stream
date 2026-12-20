@@ -2,7 +2,7 @@
    Look changes (calm mode, single login box) stay OFF until you approve them.
    Preview on one device: open the app with ?preview=calm,login  (turn off with ?preview=off) */
 (function () {
-  const ENABLED = { calm: false, login: false }; // flip to true after you approve
+  const ENABLED = { calm: true, login: true }; // approved by Chelsea
 
   /* ---------- preview switch ---------- */
   try {
