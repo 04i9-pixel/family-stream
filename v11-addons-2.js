@@ -71,16 +71,33 @@
   }
   function swap(id, fn) { const old = document.getElementById(id); if (old) old.replaceWith(fn()); }
 
+  const AI_WORDS = /\b(ai[- ]generated|made (with|by|using) ai|ai voice|ai art|ai animation|ai story|text[- ]to[- ]video|synthetic voice|sora|veo ?\d?|midjourney|runway ?ml|ai slop)\b/i;
+  const ATTN_WORDS = /\b(prank|challenge|mukbang|gore|horror|scary|killer|roast|exposed|drama|reaction)\b/i;
   function heldBox() {
     const items = (media || []).filter((m) => m.held);
     const ai = items.filter((m) => m.held_reason === 'Looks AI-generated');
+    const status = h('small', { style: 'display:block;color:var(--dim);margin:8px 0' }, 'The background check also runs by itself every 2 hours and sends you a notification.');
+    const scan = h('button', { class: 'go', onclick: async () => {
+      scan.disabled = true; let n = 0, a = 0;
+      try {
+        const todo = (media || []).filter((m) => !m.held && (AI_WORDS.test(m.title + ' ' + m.creator + ' ' + (m.topic || '')) || ATTN_WORDS.test(m.title + ' ' + m.creator + ' ' + (m.topic || ''))));
+        for (const m of todo) {
+          const isAi = AI_WORDS.test(m.title + ' ' + m.creator + ' ' + (m.topic || ''));
+          await call('admin_hold_media', { mid: m.id, why: isAi ? 'Looks AI-generated' : 'Needs a parent look' }); n++; if (isAi) a++;
+          status.textContent = 'Scanning… held ' + n + ' of ' + todo.length;
+        }
+        await loadMedia(); swap('v12-held', heldBox);
+        const s2 = document.querySelector('#v12-held small'); if (s2) s2.textContent = 'Scan done. Checked ' + media.length + ' videos and held ' + n + ' (' + a + ' AI-looking).';
+      } catch (e) { alert(e.message); scan.disabled = false; }
+    } }, '🛡️ Scan all videos now');
     const rows = items.map((m) => h('tr', {},
       h('td', {}, h('div', {}, m.title), h('small', { style: 'color:var(--dim)' }, m.creator + ' · ' + (m.held_reason || 'Held'))),
       h('td', {}, h('button', { class: 'mini', onclick: async () => { try { await call('admin_set_held', { mid: m.id, hold: false }); await loadMedia(); swap('v12-held', heldBox); } catch (e) { alert(e.message); } } }, 'Keep'),
         ' ', h('button', { class: 'mini bad', onclick: async () => { if (!confirm('Delete ' + m.title + '?')) return; try { await call('admin_delete_media', { mid: m.id }); await loadMedia(); swap('v12-held', heldBox); } catch (e) { alert(e.message); } } }, 'Delete'))));
-    return h('div', { class: 'box', id: 'v12-held' }, h('h3', {}, '🧹 Held videos (' + items.length + ')'),
-      h('small', { style: 'display:block;color:var(--dim);margin-bottom:8px' }, 'Kids cannot see these. The background check holds anything that looks AI-made or needs a look.'),
-      ai.length ? h('div', { class: 'row' }, h('button', { class: 'bad', onclick: async () => { if (!confirm('Delete all ' + ai.length + ' AI-looking videos?')) return; try { for (const m of ai) await call('admin_delete_media', { mid: m.id }); await loadMedia(); swap('v12-held', heldBox); } catch (e) { alert(e.message); } } }, 'Delete all ' + ai.length + ' AI-looking')) : '',
+    return h('div', { class: 'box', id: 'v12-held' }, h('h3', {}, '🛡️ AI screening (' + items.length + ' held)'),
+      h('div', { class: 'row' }, scan,
+        ai.length ? h('button', { class: 'bad', onclick: async () => { if (!confirm('Delete all ' + ai.length + ' AI-looking videos?')) return; try { for (const m of ai) await call('admin_delete_media', { mid: m.id }); await loadMedia(); swap('v12-held', heldBox); } catch (e) { alert(e.message); } } }, 'Delete all ' + ai.length + ' AI-looking') : ''),
+      status, h('small', { style: 'display:block;color:var(--dim);margin-bottom:8px' }, 'Kids cannot see held videos.'),
       items.length ? h('table', {}, ...rows) : h('small', {}, 'Nothing held right now.'));
   }
 
@@ -128,17 +145,23 @@
   /* ---------- 5. one login box (OFF until approved): type the PIN or the parent password right in it ---------- */
   function enhanceLogin() {
     const pill = document.querySelector('#app .pin .pill'); if (!pill || document.getElementById('v12-code')) return;
-    const inp = h('input', { id: 'v12-code', type: 'password', autocomplete: 'off', placeholder: 'Enter your 4-digit PIN', 'aria-label': 'PIN or parent password', style: 'text-align:center;max-width:300px;margin:0 auto' });
-    let t = null;
-    const submit = () => {
-      const v = inp.value.trim(); if (!v) return;
-      if (/^\d{4}$/.test(v)) { v.split('').forEach((d) => { const k = document.querySelector('.keys button[aria-label="' + d + '"]'); if (k) k.click(); }); inp.value = ''; return; }
-      masterScreen();
-      const pw = document.querySelector('#app input[type=password]'), go = document.querySelector('#app button.go');
-      if (pw && go) { pw.value = v; go.click(); }
-    };
-    inp.addEventListener('keydown', (e) => { e.stopPropagation(); if (e.key === 'Enter') { clearTimeout(t); submit(); } });
-    inp.addEventListener('input', () => { clearTimeout(t); if (/^\d{4}$/.test(inp.value)) t = setTimeout(submit, 700); });
+    const old = [...document.querySelectorAll('#app .pin button')].find((b) => /parent sign-in/i.test(b.textContent));
+    if (old) (old.parentElement.tagName === 'P' ? old.parentElement : old).style.display = 'none';
+    let parent = false;
+    const inp = h('input', { id: 'v12-code', type: 'password', inputmode: 'numeric', autocomplete: 'off', placeholder: 'Enter your 4-digit PIN', 'aria-label': 'PIN', style: 'text-align:center;max-width:300px;margin:0 auto' });
+    const setMode = (p) => { parent = p; inp.value = ''; inp.type = 'password'; inp.setAttribute('inputmode', p ? 'text' : 'numeric'); inp.placeholder = p ? 'Parent password, then Enter' : 'Enter your 4-digit PIN'; inp.style.borderColor = p ? 'var(--gold)' : ''; inp.focus(); };
+    inp.addEventListener('keydown', (e) => {
+      e.stopPropagation();
+      if (e.key === 'Enter' && parent && inp.value) { const v = inp.value; masterScreen(); const pw = document.querySelector('#app input[type=password]'), go = document.querySelector('#app button.go'); if (pw && go) { pw.value = v; go.click(); } }
+    });
+    inp.addEventListener('input', () => {
+      if (parent) return;
+      inp.value = inp.value.replace(/\D/g, '').slice(0, 4);
+      if (inp.value.length === 4) { inp.value.split('').forEach((d) => { const k = document.querySelector('.keys button[aria-label="' + d + '"]'); if (k) k.click(); }); inp.value = ''; }
+    });
+    let last = 0;
+    const tap = () => { const now = Date.now(); if (now - last < 450) { last = 0; setMode(!parent); } else last = now; };
+    inp.addEventListener('touchend', tap); inp.addEventListener('mouseup', tap);
     pill.replaceWith(inp);
   }
   const _loginScreen = loginScreen;
@@ -165,4 +188,31 @@
       h('small', { style: 'display:block;color:var(--dim);margin-bottom:8px' }, 'Calm mode mutes thumbnails. One login box lets you type the PIN or parent password right in the login box.'),
       h('div', { class: 'row' }, mk('calm', 'Calm mode'), mk('login', 'One login box')));
   }
+
+  /* ---------- 6. organized parent dashboard: tabs ---------- */
+  const TABS = [['kids', '👨‍👩‍👧 Kids'], ['requests', '📥 Requests'], ['videos', '🎬 Videos'], ['screen', '🛡️ Screening'], ['devices', '📱 Devices'], ['settings', '⚙️ Settings']];
+  const RULES = [
+    [/ai screening|held/i, 'screen'], [/request/i, 'requests'],
+    [/device|attention grabber/i, 'devices'],
+    [/master password|look settings|system check|idea/i, 'settings'],
+    [/video|media|creator|youtuber|add anything|podcast|cleanup|shelves/i, 'videos'],
+  ];
+  const tabOf = (box) => { const t = (box.querySelector('h3') || {}).textContent || box.id || ''; for (const [re, k] of RULES) if (re.test(t)) return k; return 'kids'; };
+  const st = document.createElement('style'); st.textContent = '.v12-off{display:none!important}#v12-tabs button.go{font-weight:700}'; document.head.append(st);
+  function organize() {
+    const bar = document.querySelector('#app .bar h2');
+    if (!bar || !/parent dashboard/i.test(bar.textContent)) return;
+    const wrap = document.querySelector('#app .wrap'); if (!wrap) return;
+    let cur = 'kids'; try { cur = sessionStorage.getItem('fs-v12-tab') || 'kids'; } catch (e) {}
+    let row = document.getElementById('v12-tabs');
+    if (!row) {
+      row = h('div', { class: 'row', id: 'v12-tabs', style: 'position:sticky;top:0;z-index:20;background:var(--bg);padding:8px 0' });
+      TABS.forEach(([k, label]) => row.append(h('button', { 'data-tab': k, onclick: () => { try { sessionStorage.setItem('fs-v12-tab', k); } catch (e) {} organize(); window.scrollTo(0, 0); } }, label)));
+      const firstBox = wrap.querySelector('.box'); firstBox ? wrap.insertBefore(row, firstBox) : wrap.append(row);
+    }
+    [...row.children].forEach((b) => b.className = b.dataset.tab === cur ? 'go' : '');
+    wrap.querySelectorAll(':scope > .box').forEach((box) => box.classList.toggle('v12-off', tabOf(box) !== cur));
+  }
+  let orgTimer = null;
+  new MutationObserver(() => { clearTimeout(orgTimer); orgTimer = setTimeout(organize, 120); }).observe(document.getElementById('app'), { childList: true, subtree: true });
 })();
