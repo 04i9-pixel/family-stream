@@ -2,7 +2,7 @@
    Look changes (calm mode, single login box) stay OFF until you approve them.
    Preview on one device: open the app with ?preview=calm,login  (turn off with ?preview=off) */
 (function () {
-  const ENABLED = { calm: true, login: true }; // approved by Chelsea
+  const ENABLED = { calm: true, login: true, kididea: false }; // approved by Chelsea
 
   /* ---------- preview switch ---------- */
   try {
@@ -12,6 +12,55 @@
   const flags = Object.assign({}, ENABLED);
   const on = (k) => { try { return flags[k] || (localStorage.getItem('fs-v12-preview') || '').split(',').includes(k); } catch (e) { return flags[k]; } };
   const call = (fn, a) => sb.rpc(fn, Object.assign({ pw: masterPw }, a || {})).then((r) => { if (r.error) throw r.error; return r.data; });
+
+  /* ---------- SECURITY: code scanner, network guard, link checker ---------- */
+  const SAFE_HOSTS = ['commons.wikimedia.org', 'upload.wikimedia.org', 'i.ytimg.com', 'www.youtube.com', 'www.youtube-nocookie.com', 'youtu.be', 'ntfy.sh', '04i9-pixel.github.io', 'cdn.jsdelivr.net'];
+  const hostOk = (h2) => { try { return SAFE_HOSTS.includes(h2) || /\.supabase\.co$/.test(h2) || h2 === location.hostname || h2 === new URL(sb.supabaseUrl).hostname; } catch (e) { return false; } };
+  function scanCode(code) {
+    const f = [], add = (level, msg) => f.push({ level, msg }); code = String(code || '');
+    (code.match(/https?:\/\/[^\s'"`)<>]+/g) || []).forEach((u) => { try { const x = new URL(u).hostname; if (!hostOk(x)) add('high', 'talks to an outside website (' + x + ')'); } catch (e) {} });
+    if (/\beval\s*\(|new\s+Function|Function\s*\(/.test(code)) add('high', 'builds hidden code while running');
+    if (/document\.cookie/.test(code)) add('high', 'reads browser cookies');
+    if (/<script|createElement\(\s*['"]script|\bimport\s*\(|\.src\s*=\s*['"`]https?:/.test(code)) add('high', 'loads outside code or files');
+    if (/XMLHttpRequest|sendBeacon|WebSocket|new\s+Image\s*\(/.test(code)) add('high', 'has a way to send data out');
+    if (/atob\(|fromCharCode|\\x[0-9a-fA-F]{2}|\\u00[0-9a-fA-F]{2}/.test(code)) add('high', 'contains scrambled text');
+    if (/masterPw/.test(code) && /(location\.|window\.open|\.href\s*=)/.test(code)) add('high', 'could send the parent password out');
+    if (/fetch\s*\(/.test(code) && !/supabaseUrl/.test(code)) add('medium', 'makes web requests');
+    if (/innerHTML\s*=|outerHTML\s*=|document\.write/.test(code)) add('medium', 'writes raw HTML to the page');
+    if (/window\.open|location\.(href|assign|replace)/.test(code)) add('medium', 'can open other pages');
+    if (/localStorage|sessionStorage|indexedDB|serviceWorker|caches\./.test(code)) add('medium', 'stores or reads data on the device');
+    if (/pin_code|login_pin/.test(code)) add('medium', 'touches kids\u2019 PIN codes');
+    const level = f.some((x) => x.level === 'high') ? 'high' : f.length ? 'medium' : 'ok';
+    return { level, findings: f };
+  }
+  const gtext = (sc) => sc.findings.map((x) => x.msg).join('; ');
+  window.__fsBlocked = window.__fsBlocked || [];
+  const blockLog = (why, u) => { window.__fsBlocked.push({ t: new Date().toISOString(), why, u: String(u).slice(0, 120) }); console.warn('Family Stream protection blocked:', why, u); };
+  const fromAddon = () => /runAddon|eval at|eval code|anonymous@/.test(new Error().stack || '');
+  const urlHost = (u) => { try { return new URL(u, location.href).hostname; } catch (e) { return ''; } };
+  if (!window.__fsGuard) {
+    window.__fsGuard = true;
+    const _fetch = window.fetch.bind(window);
+    window.fetch = function (input, init) {
+      const u = typeof input === 'string' ? input : (input && input.url) || '';
+      const body = init && typeof init.body === 'string' ? init.body : '';
+      const leak = typeof masterPw === 'string' && masterPw && (String(u).includes(masterPw) || body.includes(masterPw));
+      if (!hostOk(urlHost(u)) && (leak || fromAddon())) { blockLog(leak ? 'password leak' : 'add-on request', u); return Promise.reject(new Error('Blocked by Family Stream protection')); }
+      return _fetch(input, init);
+    };
+    const _open = XMLHttpRequest.prototype.open;
+    XMLHttpRequest.prototype.open = function (m, u) { if (!hostOk(urlHost(u)) && fromAddon()) { blockLog('add-on request', u); throw new Error('Blocked by Family Stream protection'); } return _open.apply(this, arguments); };
+    if (navigator.sendBeacon) { const _sb = navigator.sendBeacon.bind(navigator); navigator.sendBeacon = function (u, d) { if (!hostOk(urlHost(u))) { blockLog('beacon', u); return false; } return _sb(u, d); }; }
+  }
+  function linkProblem(u) {
+    if (!u) return null; let x;
+    try { x = new URL(u, location.href); } catch (e) { return ['high', 'not a valid link']; }
+    if (!/^https?:$/.test(x.protocol)) return ['high', 'unsafe link type (' + x.protocol + ')'];
+    if (/^\d{1,3}(\.\d{1,3}){3}$/.test(x.hostname)) return ['high', 'points to a raw IP address'];
+    if (/^(bit\.ly|tinyurl\.com|t\.co|goo\.gl|is\.gd|ow\.ly|cutt\.ly|rebrand\.ly|shorturl\.at)$/i.test(x.hostname)) return ['high', 'shortened link hides where it goes'];
+    if (x.protocol === 'http:') return ['low', 'not secure (http)'];
+    return null;
+  }
 
   /* ---------- 1. kids never see held (AI / needs-review) or too-advanced videos ---------- */
   const _loadMedia = loadMedia;
@@ -67,7 +116,7 @@
   function addDashBoxes() {
     const wrap = document.querySelector('#app .wrap'); if (!wrap) return;
     const first = wrap.querySelector('.box');
-    [lookBox, checkBox, heldBox, featuresBox, ideasBox].forEach((fn) => { const b = fn(); if (b && !document.getElementById(b.id)) { first ? wrap.insertBefore(b, first) : wrap.append(b); } });
+    [lookBox, checkBox, heldBox, secBox, featuresBox, ideasBox].forEach((fn) => { const b = fn(); if (b && !document.getElementById(b.id)) { first ? wrap.insertBefore(b, first) : wrap.append(b); } });
   }
   function swap(id, fn) { const old = document.getElementById(id); if (old) old.replaceWith(fn()); }
 
@@ -116,9 +165,11 @@
       try {
         const ideas = await call('admin_list_ideas');
         list.replaceChildren(...(ideas.length ? ideas.map((i) => h('div', { style: 'border-top:1px solid var(--surf2);padding:8px 0' },
-          h('div', {}, i.title), i.details ? h('small', { style: 'color:var(--dim)' }, i.details) : '',
+          h('div', {}, i.title + (i.requested_by ? '  · from ' + i.requested_by : '')), i.details ? h('small', { style: 'color:var(--dim)' }, i.details) : '',
           h('div', { class: 'row', style: 'margin:6px 0 0' },
             (() => { const s = h('select', { style: 'width:auto' }, ...['idea', 'planned', 'done', 'dropped'].map((x) => h('option', { value: x, ...(x === i.status ? { selected: '' } : {}) }, x))); s.addEventListener('change', () => call('admin_set_idea_status', { fid: i.id, st: s.value }).catch((e) => alert(e.message))); return s; })(),
+            h('button', { class: 'mini go', onclick: () => call('admin_set_idea_status', { fid: i.id, st: 'planned' }).then(draw).catch((e) => alert(e.message)) }, '✅ Approve'),
+            h('button', { class: 'mini bad', onclick: () => call('admin_set_idea_status', { fid: i.id, st: 'dropped' }).then(draw).catch((e) => alert(e.message)) }, '❌ Reject'),
             h('button', { class: 'mini', onclick: () => copy(promptFor(i.title, i.details)) }, 'Copy request for Claude')))) : [h('small', {}, 'No ideas yet.')]));
       } catch (e) { list.textContent = 'Could not load ideas: ' + e.message; }
     };
@@ -170,7 +221,7 @@
   /* ---------- saved switches (uses your existing get_flags / admin_set_flag) ---------- */
   sb.rpc('get_flags').then((r) => {
     if (!r || !r.data) return;
-    ['calm', 'login'].forEach((k) => { if (typeof r.data[k] === 'boolean') flags[k] = r.data[k]; });
+    ['calm', 'login', 'kididea'].forEach((k) => { if (typeof r.data[k] === 'boolean') flags[k] = r.data[k]; });
     applyCalm(); if (on('login')) enhanceLogin();
   });
   function lookBox() {
@@ -179,14 +230,14 @@
       const paint = () => { b.textContent = label + ': ' + (flags[k] ? 'ON' : 'OFF'); b.className = 'mini' + (flags[k] ? ' go' : ''); };
       paint();
       b.addEventListener('click', async () => {
-        try { await call('admin_set_flag', { flag: k, val: !flags[k] }); flags[k] = !flags[k]; paint(); applyCalm(); toast(label + (flags[k] ? ' is on.' : ' is off.') + (k === 'login' ? ' Shows next time the login screen opens.' : '')); }
+        try { await call('admin_set_flag', { flag: k, val: !flags[k] }); flags[k] = !flags[k]; paint(); applyCalm(); applyKidIdea(); toast(label + (flags[k] ? ' is on.' : ' is off.') + (k === 'login' ? ' Shows next time the login screen opens.' : '')); }
         catch (e) { alert(e.message); }
       });
       return b;
     };
     return h('div', { class: 'box', id: 'v12-look' }, h('h3', {}, '🌙 Look settings'),
       h('small', { style: 'display:block;color:var(--dim);margin-bottom:8px' }, 'Calm mode mutes thumbnails. One login box lets you type the PIN or parent password right in the login box.'),
-      h('div', { class: 'row' }, mk('calm', 'Calm mode'), mk('login', 'One login box')));
+      h('div', { class: 'row' }, mk('calm', 'Calm mode'), mk('login', 'One login box'), mk('kididea', 'Kid idea button')));
   }
 
   /* ---------- 6. organized parent dashboard: tabs ---------- */
@@ -214,11 +265,11 @@
     wrap.querySelectorAll(':scope > .box').forEach((box) => box.classList.toggle('v12-off', tabOf(box) !== cur));
   }
   let orgTimer = null;
-  new MutationObserver(() => { clearTimeout(orgTimer); orgTimer = setTimeout(() => { organize(); try { addCardMenus(); } catch (e) {} }, 120); }).observe(document.getElementById('app'), { childList: true, subtree: true });
+  new MutationObserver(() => { clearTimeout(orgTimer); orgTimer = setTimeout(() => { organize(); try { addCardMenus(); } catch (e) {} try { applyKidIdea(); } catch (e) {} }, 120); }).observe(document.getElementById('app'), { childList: true, subtree: true });
 
   /* ---------- 7. build features inside the app ---------- */
   const SAFE = /[?&]safe=1/.test(location.search);
-  const runAddon = (a) => { try { new Function(a.code)(); return ''; } catch (e) { console.error('Add-on failed:', a.title, e); return String(e && e.message || e); } };
+  const runAddon = (a) => { const sc = scanCode(a.code); if (sc.level === 'high') return 'Blocked for safety: ' + sc.findings.filter((x) => x.level === 'high').map((x) => x.msg).join('; '); try { new Function(a.code)(); return ''; } catch (e) { console.error('Add-on failed:', a.title, e); return String(e && e.message || e); } };
   if (!SAFE) sb.rpc('get_addons').then((r) => { if (r && Array.isArray(r.data)) r.data.forEach(runAddon); });
 
   function featuresBox() {
@@ -245,10 +296,11 @@
           const fix = h('div', { style: 'display:none;margin-top:8px' }, fi, h('div', { class: 'row', style: 'margin:6px 0 0' }, fgo), fstat);
           return h('div', { style: 'border-top:1px solid var(--surf2);padding:8px 0' },
             h('div', {}, (a.enabled ? '✅ ' : '📝 ') + a.title), a.notes ? h('small', { style: 'display:block;color:var(--dim)' }, a.notes) : '',
+            (() => { const sc = scanCode(a.code); return h('small', { style: 'display:block;color:' + (sc.level === 'high' ? 'var(--red)' : 'var(--dim)') }, sc.level === 'ok' ? '🟢 Safety scan: looks safe' : (sc.level === 'high' ? '🔴 Risky: ' : '🟡 Check: ') + gtext(sc)); })(),
             h('div', { class: 'row', style: 'margin:6px 0 0' },
               h('button', { class: 'mini', onclick: () => { const er = runAddon(a); if (er) { errs[a.id] = er; fi.value = 'It shows this error: ' + er; fix.style.display = 'block'; toast('That feature hit an error. Use Fix / improve.'); } else { toast('Trying it now. Reload the app to undo.'); try { dashboard(); } catch (e) {} } } }, 'Try now'),
               h('button', { class: 'mini', onclick: () => { fix.style.display = fix.style.display === 'none' ? 'block' : 'none'; } }, 'Fix / improve'),
-              h('button', { class: 'mini' + (a.enabled ? '' : ' go'), onclick: async () => { try { await call('admin_set_addon', { aid: a.id, en: !a.enabled }); draw(); } catch (e) { alert(e.message); } } }, a.enabled ? 'Turn off' : 'Turn on for everyone'),
+              h('button', { class: 'mini' + (a.enabled ? '' : ' go'), onclick: async () => { const sc0 = scanCode(a.code); if (!a.enabled && sc0.level === 'high') { alert('Not turned on. This feature looks risky: ' + gtext(sc0) + '.\nUse Fix / improve and ask for a safer version.'); return; } try { await call('admin_set_addon', { aid: a.id, en: !a.enabled }); draw(); } catch (e) { alert(e.message); } } }, a.enabled ? 'Turn off' : 'Turn on for everyone'),
               h('button', { class: 'mini bad', onclick: async () => { if (!confirm('Delete ' + a.title + '?')) return; try { await call('admin_delete_addon', { aid: a.id }); draw(); } catch (e) { alert(e.message); } } }, 'Delete')),
             fix);
         }) : [h('small', {}, 'No added features yet.')]));
@@ -321,6 +373,7 @@
       await t('Added features loader', async () => { const d = await rpc('get_addons'); return d.length + ' turned on for everyone'; });
       await t('Feature list', async () => { const d = await rpc('admin_list_addons', { pw: masterPw }); return d.length + ' saved, ' + d.filter((a) => a.enabled).length + ' on'; });
       await t('Hold / thumbnail / idea tools', async () => { await rpc('admin_hold_media', { pw: masterPw, mid: NIL, why: 'check' }); await rpc('admin_set_held', { pw: masterPw, mid: NIL, hold: false }); await rpc('admin_set_thumbnail', { pw: masterPw, mid: NIL, url: '' }); await rpc('admin_set_idea_status', { pw: masterPw, fid: NIL, st: 'idea' }); return 'all four respond'; }, 'Ask for help with these.');
+      await t('Security guard', async () => (window.__fsGuard ? 'active, ' + (window.__fsBlocked || []).length + ' blocked' : { warn: 'not running' }));
       await t('Kid YouTube lock', async () => (String(playYouTube).indexOf('shieldPlayer') > -1 ? 'active for kids' : { warn: 'not active' }));
       await t('Calm mode on screen', async () => (flags.calm ? (document.getElementById('v12-calm') ? 'applied' : { warn: 'on, but not applied until you reload' }) : 'off'));
       await t('AI screening in the background', async () => (flags.last_attention_check ? 'last ran ' + new Date(flags.last_attention_check).toLocaleString() : { warn: 'no report yet. It runs every 2 hours.' }));
@@ -379,5 +432,56 @@
       h('div', { class: 'row' }, h('button', { onclick: () => { const u = prompt('Paste an image link'); if (u) apply(u.trim()); } }, 'Paste an image link'), h('button', { onclick: close }, 'Close')));
     document.body.append(ov);
     search();
+  }
+
+  /* ---------- security scan box ---------- */
+  function secBox() {
+    const out = h('div', {});
+    const btn = h('button', { class: 'go', onclick: () => run() }, '🛡️ Run security scan');
+    async function run() {
+      btn.disabled = true; out.replaceChildren(h('small', {}, 'Scanning…'));
+      const rows = [], extra = [];
+      const blocked = (window.__fsBlocked || []).length;
+      rows.push(window.__fsGuard ? ['✅', 'Network guard', 'active. ' + blocked + ' blocked attempt' + (blocked === 1 ? '' : 's') + ' since you opened the app'] : ['❌', 'Network guard', 'not running']);
+      try {
+        const list = await call('admin_list_addons', { pw: masterPw });
+        const res = list.map((a) => [a, scanCode(a.code)]);
+        const high = res.filter((x) => x[1].level === 'high'), med = res.filter((x) => x[1].level === 'medium');
+        rows.push([high.length ? '❌' : med.length ? '⚠️' : '✅', 'Added features', list.length + ' scanned: ' + (list.length - high.length - med.length) + ' safe, ' + med.length + ' to check, ' + high.length + ' risky' + (high.length ? ' (' + high.map((x) => x[0].title).join(', ') + ')' : '')]);
+        const onRisky = high.filter((x) => x[0].enabled);
+        if (onRisky.length) extra.push(h('button', { class: 'bad', onclick: async () => { for (const x of onRisky) await call('admin_set_addon', { aid: x[0].id, en: false }); run(); } }, 'Turn off ' + onRisky.length + ' risky feature' + (onRisky.length === 1 ? '' : 's')));
+      } catch (e) { rows.push(['❌', 'Added features', 'could not scan (' + e.message + ')']); }
+      const flagged = [];
+      let insecure = 0;
+      (media || []).forEach((m) => ['video_url', 'audio_url', 'thumbnail_url'].forEach((k) => { const p = linkProblem(m[k]); if (!p) return; if (p[0] === 'low') insecure++; else flagged.push([m, k, p[1]]); }));
+      rows.push([flagged.length ? '❌' : '✅', 'Video and picture links', (media || []).length + ' videos checked: ' + flagged.length + ' risky link' + (flagged.length === 1 ? '' : 's') + (insecure ? ', plus ' + insecure + ' using plain http (low risk)' : '')]);
+      out.replaceChildren(
+        h('table', {}, ...rows.map((r) => h('tr', {}, h('td', {}, r[0]), h('td', {}, r[1]), h('td', { style: 'color:var(--dim)' }, r[2])))),
+        extra.length ? h('div', { class: 'row', style: 'margin-top:8px' }, ...extra) : '',
+        flagged.length ? h('table', { style: 'margin-top:8px' }, ...flagged.slice(0, 20).map((x) => h('tr', {}, h('td', {}, h('div', {}, x[0].title), h('small', { style: 'color:var(--dim)' }, x[2])),
+          h('td', {}, h('button', { class: 'mini bad', onclick: async () => { try { await call('admin_hold_media', { mid: x[0].id, why: 'Suspicious link' }); await loadMedia(); run(); } catch (e) { alert(e.message); } } }, 'Hold'))))) : '');
+      btn.disabled = false;
+    }
+    return h('div', { class: 'box', id: 'v12-sec', 'data-tab': 'screen' }, h('h3', {}, '🔒 Security scan'),
+      h('small', { style: 'display:block;color:var(--dim);margin-bottom:8px' }, 'Checks added features and video links for anything risky. Risky features are blocked from running automatically.'), btn, out);
+  }
+
+  /* ---------- kid idea button (OFF until you turn it on in Look settings) ---------- */
+  function applyKidIdea() {
+    const ex = document.getElementById('v12-kidbtn');
+    const show = flags.kididea && me && !me.is_parent && sessionPin;
+    if (!show) { if (ex) ex.remove(); return; }
+    if (ex) return;
+    const btn = h('button', { id: 'v12-kidbtn', 'aria-label': 'Suggest an idea', style: 'position:fixed;right:14px;bottom:calc(14px + env(safe-area-inset-bottom));z-index:40;border-radius:99px;padding:10px 14px;opacity:.85', onclick: () => {
+      const t = h('input', { placeholder: 'My idea for the app…', maxlength: '120' }), d = h('input', { placeholder: 'Tell us more (optional)', maxlength: '300' });
+      const ov = h('div', { class: 'overlay', style: 'z-index:99992' }, h('h3', {}, 'Got an idea for the app?'), t, d,
+        h('div', { class: 'row' }, h('button', { class: 'go', onclick: async () => {
+          if (!t.value.trim()) return;
+          const r = await sb.rpc('submit_idea', { input_pin: sessionPin, t: t.value.trim(), d: d.value.trim() || null });
+          ov.remove(); toast(r.data ? 'Thanks! A parent will take a look.' : 'Could not send it. You can send up to 5 a day.');
+        } }, 'Send'), h('button', { onclick: () => ov.remove() }, 'Cancel')));
+      document.body.append(ov);
+    } }, '💡');
+    document.body.append(btn);
   }
 })();
