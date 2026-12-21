@@ -1,0 +1,284 @@
+/* Family Stream v12 add-ons (added only; nothing in app.js is edited).
+   Look changes (calm mode, single login box) stay OFF until you approve them.
+   Preview on one device: open the app with ?preview=calm,login  (turn off with ?preview=off) */
+(function () {
+  const ENABLED = { calm: true, login: true }; // approved by Chelsea
+
+  /* ---------- preview switch ---------- */
+  try {
+    const q = new URLSearchParams(location.search).get('preview');
+    if (q !== null) localStorage.setItem('fs-v12-preview', q === 'off' ? '' : q);
+  } catch (e) {}
+  const flags = Object.assign({}, ENABLED);
+  const on = (k) => { try { return flags[k] || (localStorage.getItem('fs-v12-preview') || '').split(',').includes(k); } catch (e) { return flags[k]; } };
+  const call = (fn, a) => sb.rpc(fn, Object.assign({ pw: masterPw }, a || {})).then((r) => { if (r.error) throw r.error; return r.data; });
+
+  /* ---------- 1. kids never see held (AI / needs-review) or too-advanced videos ---------- */
+  const _loadMedia = loadMedia;
+  loadMedia = async function () {
+    await _loadMedia.apply(this, arguments);
+    if (me && !me.is_parent) {
+      media = (media || []).filter((m) => !m.held && (me.level == null || (m.min_level || 1) <= me.level));
+    }
+  };
+
+  /* ---------- 2. YouTube lock for kids: no fullscreen/keyboard, no title or logo links, no end-screen hopping ---------- */
+  const _playYouTube = playYouTube;
+  playYouTube = async function (m, yid) {
+    const kid = me && !me.is_parent;
+    if (kid) {
+      try {
+        await loadYT();
+        if (!YT.Player.__v12) {
+          const Orig = YT.Player;
+          const W = function (el, opts) {
+            opts = opts || {}; opts.playerVars = Object.assign({}, opts.playerVars, { fs: 0, disablekb: 1, rel: 0, iv_load_policy: 3, cc_load_policy: 0 });
+            opts.events = opts.events || {};
+            const prev = opts.events.onStateChange;
+            opts.events.onStateChange = (ev) => { if (ev.data === 0) { try { ev.target.stopVideo(); } catch (e) {} } if (prev) prev(ev); };
+            return new Orig(el, opts);
+          };
+          W.__v12 = true; Object.keys(Orig).forEach((k) => { W[k] = Orig[k]; }); W.prototype = Orig.prototype;
+          YT.Player = W;
+        }
+      } catch (e) {}
+    }
+    const r = await _playYouTube.apply(this, arguments);
+    if (kid) setTimeout(shieldPlayer, 400);
+    return r;
+  };
+  function shieldPlayer() {
+    const frame = document.querySelector('#app .ytframe') || document.querySelector('#app .wrap div[style*="aspect-ratio"]');
+    if (!frame || frame.querySelector('.v12-shield')) return;
+    frame.style.position = 'relative';
+    const mk = (css) => { const d = document.createElement('div'); d.className = 'v12-shield'; d.style.cssText = 'position:absolute;z-index:5;background:transparent;' + css; return d; };
+    frame.append(mk('top:0;left:0;right:0;height:64px'), mk('bottom:0;right:0;width:130px;height:46px'));
+    const f = frame.querySelector('iframe');
+    if (f && f.src && f.src.indexOf('enablejsapi') < 0 && f.src.indexOf('fs=0') < 0) f.src += '&fs=0&disablekb=1';
+  }
+
+  /* ---------- 3. parent dashboard: held-video review + ideas box ---------- */
+  const _dashboard = dashboard;
+  dashboard = async function () {
+    const r = await _dashboard.apply(this, arguments);
+    try { addDashBoxes(); } catch (e) { console.error(e); }
+    return r;
+  };
+  function addDashBoxes() {
+    const wrap = document.querySelector('#app .wrap'); if (!wrap) return;
+    const first = wrap.querySelector('.box');
+    [lookBox, heldBox, featuresBox, ideasBox].forEach((fn) => { const b = fn(); if (b && !document.getElementById(b.id)) { first ? wrap.insertBefore(b, first) : wrap.append(b); } });
+  }
+  function swap(id, fn) { const old = document.getElementById(id); if (old) old.replaceWith(fn()); }
+
+  const AI_WORDS = /\b(ai[- ]generated|made (with|by|using) ai|ai voice|ai art|ai animation|ai story|text[- ]to[- ]video|synthetic voice|sora|veo ?\d?|midjourney|runway ?ml|ai slop)\b/i;
+  const ATTN_WORDS = /\b(prank|challenge|mukbang|gore|horror|scary|killer|roast|exposed|drama|reaction)\b/i;
+  function heldBox() {
+    const items = (media || []).filter((m) => m.held);
+    const ai = items.filter((m) => m.held_reason === 'Looks AI-generated');
+    const status = h('small', { style: 'display:block;color:var(--dim);margin:8px 0' }, 'The background check also runs by itself every 2 hours and sends you a notification.');
+    const scan = h('button', { class: 'go', onclick: async () => {
+      scan.disabled = true; let n = 0, a = 0;
+      try {
+        const todo = (media || []).filter((m) => !m.held && (AI_WORDS.test(m.title + ' ' + m.creator + ' ' + (m.topic || '')) || ATTN_WORDS.test(m.title + ' ' + m.creator + ' ' + (m.topic || ''))));
+        for (const m of todo) {
+          const isAi = AI_WORDS.test(m.title + ' ' + m.creator + ' ' + (m.topic || ''));
+          await call('admin_hold_media', { mid: m.id, why: isAi ? 'Looks AI-generated' : 'Needs a parent look' }); n++; if (isAi) a++;
+          status.textContent = 'Scanning… held ' + n + ' of ' + todo.length;
+        }
+        await loadMedia(); swap('v12-held', heldBox);
+        const s2 = document.querySelector('#v12-held small'); if (s2) s2.textContent = 'Scan done. Checked ' + media.length + ' videos and held ' + n + ' (' + a + ' AI-looking).';
+      } catch (e) { alert(e.message); scan.disabled = false; }
+    } }, '🛡️ Scan all videos now');
+    const rows = items.map((m) => h('tr', {},
+      h('td', {}, h('div', {}, m.title), h('small', { style: 'color:var(--dim)' }, m.creator + ' · ' + (m.held_reason || 'Held'))),
+      h('td', {}, h('button', { class: 'mini', onclick: async () => { try { await call('admin_set_held', { mid: m.id, hold: false }); await loadMedia(); swap('v12-held', heldBox); } catch (e) { alert(e.message); } } }, 'Keep'),
+        ' ', h('button', { class: 'mini bad', onclick: async () => { if (!confirm('Delete ' + m.title + '?')) return; try { await call('admin_delete_media', { mid: m.id }); await loadMedia(); swap('v12-held', heldBox); } catch (e) { alert(e.message); } } }, 'Delete'))));
+    return h('div', { class: 'box', id: 'v12-held' }, h('h3', {}, '🛡️ AI screening (' + items.length + ' held)'),
+      h('div', { class: 'row' }, scan,
+        ai.length ? h('button', { class: 'bad', onclick: async () => { if (!confirm('Delete all ' + ai.length + ' AI-looking videos?')) return; try { for (const m of ai) await call('admin_delete_media', { mid: m.id }); await loadMedia(); swap('v12-held', heldBox); } catch (e) { alert(e.message); } } }, 'Delete all ' + ai.length + ' AI-looking') : ''),
+      status, h('small', { style: 'display:block;color:var(--dim);margin-bottom:8px' }, 'Kids cannot see held videos.'),
+      items.length ? h('table', {}, ...rows) : h('small', {}, 'Nothing held right now.'));
+  }
+
+  const promptFor = (title, details) =>
+    'I have a private family streaming web app (GitHub Pages + Supabase project lhsqnnieilouudduhfun). Files: index.html, app.js, v9-addons-11.js, v12-addons.js.\n' +
+    'Rules: only ADD code (preferably in a new add-on file); do not change how the app looks without showing me first; show me any database change before running it; give me exact step-by-step upload instructions.\n' +
+    'Feature I want: ' + title + (details ? '\nDetails: ' + details : '');
+  function copy(text) {
+    if (navigator.clipboard && navigator.clipboard.writeText) return navigator.clipboard.writeText(text).then(() => toast('Copied. Paste it into a new chat.'));
+    const t = document.createElement('textarea'); t.value = text; document.body.append(t); t.select(); try { document.execCommand('copy'); toast('Copied. Paste it into a new chat.'); } catch (e) {} t.remove();
+  }
+  function ideasBox() {
+    const title = h('input', { placeholder: 'A feature or change you want' }), det = h('input', { placeholder: 'Details (optional)' });
+    const list = h('div', {}, h('small', {}, 'Loading ideas…'));
+    const draw = async () => {
+      try {
+        const ideas = await call('admin_list_ideas');
+        list.replaceChildren(...(ideas.length ? ideas.map((i) => h('div', { style: 'border-top:1px solid var(--surf2);padding:8px 0' },
+          h('div', {}, i.title), i.details ? h('small', { style: 'color:var(--dim)' }, i.details) : '',
+          h('div', { class: 'row', style: 'margin:6px 0 0' },
+            (() => { const s = h('select', { style: 'width:auto' }, ...['idea', 'planned', 'done', 'dropped'].map((x) => h('option', { value: x, ...(x === i.status ? { selected: '' } : {}) }, x))); s.addEventListener('change', () => call('admin_set_idea_status', { fid: i.id, st: s.value }).catch((e) => alert(e.message))); return s; })(),
+            h('button', { class: 'mini', onclick: () => copy(promptFor(i.title, i.details)) }, 'Copy request for Claude')))) : [h('small', {}, 'No ideas yet.')]));
+      } catch (e) { list.textContent = 'Could not load ideas: ' + e.message; }
+    };
+    const save = h('button', { class: 'go', onclick: async () => { if (!title.value.trim()) return; try { await call('admin_add_idea', { t: title.value.trim(), d: det.value.trim() || null }); copy(promptFor(title.value.trim(), det.value.trim())); title.value = ''; det.value = ''; draw(); } catch (e) { alert(e.message); } } }, 'Save idea + copy request');
+    const box = h('div', { class: 'box', id: 'v12-ideas' }, h('h3', {}, '💡 Ideas & feature requests'),
+      h('small', { style: 'display:block;color:var(--dim);margin-bottom:8px' }, 'Save an idea, then paste the copied request into a new chat to get the code.'), title, h('br'), det, h('div', { class: 'row', style: 'margin-top:8px' }, save), list);
+    draw();
+    return box;
+  }
+
+  /* ---------- 4. calm mode (OFF until approved): muted, Disney-soft thumbnails ---------- */
+  function applyCalm() {
+    const ex = document.getElementById('v12-calm');
+    if (!on('calm')) { if (ex) ex.remove(); return; }
+    if (ex) return;
+    const st = document.createElement('style'); st.id = 'v12-calm';
+    st.textContent = '.card .th,.card img,#app img{filter:saturate(.45) brightness(.88) contrast(.92) sepia(.1)!important}' +
+      '.card,.card .th,button{box-shadow:none!important;text-shadow:none!important}' +
+      '.card .th::before{background:none!important}*{animation-iteration-count:1!important}';
+    document.head.append(st);
+  }
+  applyCalm();
+
+  /* ---------- 5. one login box (OFF until approved): type the PIN or the parent password right in it ---------- */
+  function enhanceLogin() {
+    const pill = document.querySelector('#app .pin .pill'); if (!pill || document.getElementById('v12-code')) return;
+    const old = [...document.querySelectorAll('#app .pin button')].find((b) => /parent sign-in/i.test(b.textContent));
+    if (old) (old.parentElement.tagName === 'P' ? old.parentElement : old).style.display = 'none';
+    let parent = false;
+    const inp = h('input', { id: 'v12-code', type: 'password', inputmode: 'numeric', autocomplete: 'off', placeholder: 'Enter your 4-digit PIN', 'aria-label': 'PIN', style: 'text-align:center;max-width:300px;margin:0 auto' });
+    const setMode = (p) => { parent = p; inp.value = ''; inp.type = 'password'; inp.setAttribute('inputmode', p ? 'text' : 'numeric'); inp.placeholder = p ? 'Parent password, then Enter' : 'Enter your 4-digit PIN'; inp.style.borderColor = p ? 'var(--gold)' : ''; inp.focus(); };
+    inp.addEventListener('keydown', (e) => {
+      e.stopPropagation();
+      if (e.key === 'Enter' && parent && inp.value) { const v = inp.value; masterScreen(); const pw = document.querySelector('#app input[type=password]'), go = document.querySelector('#app button.go'); if (pw && go) { pw.value = v; go.click(); } }
+    });
+    inp.addEventListener('input', () => {
+      if (parent) return;
+      inp.value = inp.value.replace(/\D/g, '').slice(0, 4);
+      if (inp.value.length === 4) { inp.value.split('').forEach((d) => { const k = document.querySelector('.keys button[aria-label="' + d + '"]'); if (k) k.click(); }); inp.value = ''; }
+    });
+    let last = 0;
+    const tap = () => { const now = Date.now(); if (now - last < 450) { last = 0; setMode(!parent); } else last = now; };
+    inp.addEventListener('touchend', tap); inp.addEventListener('mouseup', tap);
+    pill.replaceWith(inp);
+  }
+  const _loginScreen = loginScreen;
+  loginScreen = function () { _loginScreen.apply(this, arguments); if (on('login')) enhanceLogin(); };
+
+  /* ---------- saved switches (uses your existing get_flags / admin_set_flag) ---------- */
+  sb.rpc('get_flags').then((r) => {
+    if (!r || !r.data) return;
+    ['calm', 'login'].forEach((k) => { if (typeof r.data[k] === 'boolean') flags[k] = r.data[k]; });
+    applyCalm(); if (on('login')) enhanceLogin();
+  });
+  function lookBox() {
+    const mk = (k, label) => {
+      const b = h('button', {});
+      const paint = () => { b.textContent = label + ': ' + (flags[k] ? 'ON' : 'OFF'); b.className = 'mini' + (flags[k] ? ' go' : ''); };
+      paint();
+      b.addEventListener('click', async () => {
+        try { await call('admin_set_flag', { flag: k, val: !flags[k] }); flags[k] = !flags[k]; paint(); applyCalm(); toast(label + (flags[k] ? ' is on.' : ' is off.') + (k === 'login' ? ' Shows next time the login screen opens.' : '')); }
+        catch (e) { alert(e.message); }
+      });
+      return b;
+    };
+    return h('div', { class: 'box', id: 'v12-look' }, h('h3', {}, '🌙 Look settings'),
+      h('small', { style: 'display:block;color:var(--dim);margin-bottom:8px' }, 'Calm mode mutes thumbnails. One login box lets you type the PIN or parent password right in the login box.'),
+      h('div', { class: 'row' }, mk('calm', 'Calm mode'), mk('login', 'One login box')));
+  }
+
+  /* ---------- 6. organized parent dashboard: tabs ---------- */
+  const TABS = [['kids', '👨‍👩‍👧 Kids'], ['requests', '📥 Requests'], ['videos', '🎬 Videos'], ['screen', '🛡️ Screening'], ['devices', '📱 Devices'], ['features', '✨ Features'], ['settings', '⚙️ Settings']];
+  const RULES = [
+    [/build a feature|feature|idea/i, 'features'], [/ai screening|held/i, 'screen'], [/request/i, 'requests'],
+    [/device|attention grabber/i, 'devices'],
+    [/master password|look settings|system check/i, 'settings'],
+    [/video|media|creator|youtuber|add anything|podcast|cleanup|shelves/i, 'videos'],
+  ];
+  const tabOf = (box) => { if (box.dataset && box.dataset.tab) return box.dataset.tab; const t = (box.querySelector('h3') || {}).textContent || box.id || ''; for (const [re, k] of RULES) if (re.test(t)) return k; return 'kids'; };
+  const st = document.createElement('style'); st.textContent = '.v12-off{display:none!important}#v12-tabs button.go{font-weight:700}'; document.head.append(st);
+  function organize() {
+    const bar = document.querySelector('#app .bar h2');
+    if (!bar || !/parent dashboard/i.test(bar.textContent)) return;
+    const wrap = document.querySelector('#app .wrap'); if (!wrap) return;
+    let cur = 'kids'; try { cur = sessionStorage.getItem('fs-v12-tab') || 'kids'; } catch (e) {}
+    let row = document.getElementById('v12-tabs');
+    if (!row) {
+      row = h('div', { class: 'row', id: 'v12-tabs', style: 'position:sticky;top:0;z-index:20;background:var(--bg);padding:8px 0' });
+      TABS.forEach(([k, label]) => row.append(h('button', { 'data-tab': k, onclick: () => { try { sessionStorage.setItem('fs-v12-tab', k); } catch (e) {} organize(); window.scrollTo(0, 0); } }, label)));
+      const firstBox = wrap.querySelector('.box'); firstBox ? wrap.insertBefore(row, firstBox) : wrap.append(row);
+    }
+    [...row.children].forEach((b) => b.className = b.dataset.tab === cur ? 'go' : '');
+    wrap.querySelectorAll(':scope > .box').forEach((box) => box.classList.toggle('v12-off', tabOf(box) !== cur));
+  }
+  let orgTimer = null;
+  new MutationObserver(() => { clearTimeout(orgTimer); orgTimer = setTimeout(() => { organize(); try { addCardMenus(); } catch (e) {} }, 120); }).observe(document.getElementById('app'), { childList: true, subtree: true });
+
+  /* ---------- 7. build features inside the app ---------- */
+  const SAFE = /[?&]safe=1/.test(location.search);
+  const runAddon = (a) => { try { new Function(a.code)(); } catch (e) { console.error('Add-on failed:', a.title, e); } };
+  if (!SAFE) sb.rpc('get_addons').then((r) => { if (r && Array.isArray(r.data)) r.data.forEach(runAddon); });
+
+  function featuresBox() {
+    const ta = h('textarea', { rows: '3', placeholder: 'Describe the feature you want, in plain words', style: 'width:100%;background:var(--surf);border:2px solid var(--surf2);border-radius:12px;padding:12px;color:inherit;font:inherit' });
+    const msg = h('small', { style: 'display:block;color:var(--dim);margin:8px 0' }, 'Takes about a minute. Nothing goes live until you turn it on. If something ever breaks, open the app with ?safe=1 on the end of the address to start without any added features.');
+    const list = h('div', {});
+    const draw = async () => {
+      try {
+        const rows = await call('admin_list_addons');
+        list.replaceChildren(...(rows.length ? rows.map((a) => h('div', { style: 'border-top:1px solid var(--surf2);padding:8px 0' },
+          h('div', {}, (a.enabled ? '✅ ' : '📝 ') + a.title), a.notes ? h('small', { style: 'display:block;color:var(--dim)' }, a.notes) : '',
+          h('div', { class: 'row', style: 'margin:6px 0 0' },
+            h('button', { class: 'mini', onclick: () => { runAddon(a); toast('Trying it now. Reload the app to undo.'); try { dashboard(); } catch (e) {} } }, 'Try now'),
+            h('button', { class: 'mini' + (a.enabled ? '' : ' go'), onclick: async () => { try { await call('admin_set_addon', { aid: a.id, en: !a.enabled }); draw(); } catch (e) { alert(e.message); } } }, a.enabled ? 'Turn off' : 'Turn on for everyone'),
+            h('button', { class: 'mini bad', onclick: async () => { if (!confirm('Delete ' + a.title + '?')) return; try { await call('admin_delete_addon', { aid: a.id }); draw(); } catch (e) { alert(e.message); } } }, 'Delete')))) : [h('small', {}, 'No added features yet.')]));
+      } catch (e) { list.textContent = 'Could not load features: ' + e.message; }
+    };
+    const btn = h('button', { class: 'go', onclick: async () => {
+      const text = ta.value.trim(); if (!text) return;
+      btn.disabled = true; msg.textContent = 'Building… about a minute. Keep this screen open.';
+      try {
+        const r = await fetch(sb.supabaseUrl + '/functions/v1/feature-builder', { method: 'POST', headers: { 'Content-Type': 'application/json', apikey: sb.supabaseKey }, body: JSON.stringify({ pw: masterPw, request: text }) });
+        const d = await r.json(); if (d.error) throw new Error(d.error);
+        msg.textContent = 'Built: ' + d.title + '. ' + d.notes + ' Tap Try now below to test it.'; ta.value = ''; draw();
+      } catch (e) { msg.textContent = 'Could not build it: ' + e.message; }
+      btn.disabled = false;
+    } }, '✨ Build it');
+    const box = h('div', { class: 'box', id: 'v12-features', 'data-tab': 'features' }, h('h3', {}, '✨ Build a feature'), ta, h('div', { class: 'row', style: 'margin-top:8px' }, btn), msg, list);
+    draw();
+    return box;
+  }
+
+  /* ---------- 8. parent menu on every video thumbnail ---------- */
+  function findMedia(card) {
+    const t = (card.querySelector('.tx div') || {}).textContent, c = (card.querySelector('.tx small') || {}).textContent;
+    return (media || []).find((m) => m.title === t && m.creator === c);
+  }
+  function videoMenu(m) {
+    const close = () => ov.remove();
+    const act = (fn) => async () => { try { await fn(); await loadMedia(); close(); home(); } catch (e) { alert(e.message); } };
+    const b = (label, fn, cls) => h('button', { class: cls || '', style: 'width:100%;max-width:320px', onclick: fn }, label);
+    const ov = h('div', { class: 'overlay', style: 'z-index:99990' },
+      h('h3', {}, m.title), h('small', { style: 'color:var(--dim)' }, m.creator + (m.held ? ' · ' + (m.held_reason || 'Held') : '')),
+      b('🛡️ Hold as AI-generated', act(() => call('admin_hold_media', { mid: m.id, why: 'Looks AI-generated' }))),
+      b('🙈 Hide from kids', act(() => call('admin_hold_media', { mid: m.id, why: 'Held by parent' }))),
+      m.held ? b('↩ Show to kids again', act(() => call('admin_set_held', { mid: m.id, hold: false }))) : '',
+      b('🖼️ Change thumbnail', act(async () => { const u = prompt('Paste an image link for the thumbnail. Leave empty to go back to the original.', m.thumbnail_url || ''); if (u === null) throw new Error('Cancelled'); await call('admin_set_thumbnail', { mid: m.id, url: u }); })),
+      b('🗑️ Delete video', act(async () => { if (!confirm('Delete ' + m.title + '?')) throw new Error('Cancelled'); await call('admin_delete_media', { mid: m.id }); }), 'bad'),
+      b('Close', close));
+    document.body.append(ov);
+  }
+  function addCardMenus() {
+    if (!me || !me.is_parent) return;
+    document.querySelectorAll('#app .card').forEach((card) => {
+      if (card.querySelector('.v12-menu')) return;
+      const th = card.querySelector('.th'), m = th && findMedia(card); if (!m) return;
+      th.style.position = 'relative';
+      const dot = h('span', { class: 'v12-menu', role: 'button', 'aria-label': 'Video options', style: 'position:absolute;top:6px;right:6px;background:rgba(0,0,0,.65);color:#fff;border-radius:99px;padding:4px 10px;font-size:14px' }, '🛡️ ⋯');
+      dot.addEventListener('click', (e) => { e.stopPropagation(); e.preventDefault(); videoMenu(m); });
+      th.append(dot);
+    });
+  }
+})();
