@@ -38,7 +38,7 @@
   const blockLog = (why, u) => { window.__fsBlocked.push({ t: new Date().toISOString(), why, u: String(u).slice(0, 120) }); console.warn('Family Stream protection blocked:', why, u); };
   const fromAddon = () => /runAddon|eval at|eval code|anonymous@/.test(new Error().stack || '');
   const urlHost = (u) => { try { return new URL(u, location.href).hostname; } catch (e) { return ''; } };
-  if (!window.__fsGuard) {
+  if (!window.__fsGuard && window.fetch && window.XMLHttpRequest) {
     window.__fsGuard = true;
     const _fetch = window.fetch.bind(window);
     window.fetch = function (input, init) {
@@ -222,7 +222,7 @@
   sb.rpc('get_flags').then((r) => {
     if (!r || !r.data) return;
     ['calm', 'login', 'kididea'].forEach((k) => { if (typeof r.data[k] === 'boolean') flags[k] = r.data[k]; });
-    applyCalm(); if (on('login')) enhanceLogin();
+    applyCalm(); if (on('login')) enhanceLogin(); try { applyKidIdea(); } catch (e) {}
   });
   function lookBox() {
     const mk = (k, label) => {
@@ -241,7 +241,7 @@
   }
 
   /* ---------- 6. organized parent dashboard: tabs ---------- */
-  const TABS = [['kids', '👨‍👩‍👧 Kids'], ['requests', '📥 Requests'], ['videos', '🎬 Videos'], ['screen', '🛡️ Screening'], ['devices', '📱 Devices'], ['features', '✨ Features'], ['settings', '⚙️ Settings']];
+  const TABS = [['all', '📋 Everything'], ['kids', '👨‍👩‍👧 Kids'], ['requests', '📥 Requests'], ['videos', '🎬 Videos'], ['screen', '🛡️ Screening'], ['devices', '📱 Devices'], ['features', '✨ Features'], ['settings', '⚙️ Settings']];
   const RULES = [
     [/build a feature|feature|idea/i, 'features'], [/ai screening|held/i, 'screen'], [/request/i, 'requests'],
     [/device|attention grabber/i, 'devices'],
@@ -262,7 +262,7 @@
       const firstBox = wrap.querySelector('.box'); firstBox ? wrap.insertBefore(row, firstBox) : wrap.append(row);
     }
     [...row.children].forEach((b) => b.className = b.dataset.tab === cur ? 'go' : '');
-    wrap.querySelectorAll(':scope > .box').forEach((box) => box.classList.toggle('v12-off', tabOf(box) !== cur));
+    wrap.querySelectorAll(':scope > .box').forEach((box) => box.classList.toggle('v12-off', cur !== 'all' && tabOf(box) !== cur));
   }
   let orgTimer = null;
   new MutationObserver(() => { clearTimeout(orgTimer); orgTimer = setTimeout(() => { organize(); try { addCardMenus(); } catch (e) {} try { applyKidIdea(); } catch (e) {} }, 120); }).observe(document.getElementById('app'), { childList: true, subtree: true });
@@ -374,6 +374,8 @@
       await t('Feature list', async () => { const d = await rpc('admin_list_addons', { pw: masterPw }); return d.length + ' saved, ' + d.filter((a) => a.enabled).length + ' on'; });
       await t('Hold / thumbnail / idea tools', async () => { await rpc('admin_hold_media', { pw: masterPw, mid: NIL, why: 'check' }); await rpc('admin_set_held', { pw: masterPw, mid: NIL, hold: false }); await rpc('admin_set_thumbnail', { pw: masterPw, mid: NIL, url: '' }); await rpc('admin_set_idea_status', { pw: masterPw, fid: NIL, st: 'idea' }); return 'all four respond'; }, 'Ask for help with these.');
       await t('Security guard', async () => (window.__fsGuard ? 'active, ' + (window.__fsBlocked || []).length + ' blocked' : { warn: 'not running' }));
+      await t('App version on this device', async () => (window.__fsVersion === '2026-12-21-d' ? 'newest (' + window.__fsVersion + ')' : { warn: 'old copy. Upload the newest v11-addons.js and reopen the app.' }));
+      await t('Kid idea button', async () => { const r = await sb.rpc('submit_idea', { input_pin: 'none', t: 'check', d: null }); if (r.error) throw r.error; return (flags.kididea ? 'switched ON' : 'switched OFF in Look settings') + ', sending works'; });
       await t('Kid YouTube lock', async () => (String(playYouTube).indexOf('shieldPlayer') > -1 ? 'active for kids' : { warn: 'not active' }));
       await t('Calm mode on screen', async () => (flags.calm ? (document.getElementById('v12-calm') ? 'applied' : { warn: 'on, but not applied until you reload' }) : 'off'));
       await t('AI screening in the background', async () => (flags.last_attention_check ? 'last ran ' + new Date(flags.last_attention_check).toLocaleString() : { warn: 'no report yet. It runs every 2 hours.' }));
@@ -484,4 +486,6 @@
     } }, '💡');
     document.body.append(btn);
   }
+  setInterval(() => { try { applyKidIdea(); } catch (e) {} }, 1500);
+  window.__fsVersion = '2026-12-21-d';
 })();
