@@ -218,22 +218,40 @@
 
   /* ---------- 7. build features inside the app ---------- */
   const SAFE = /[?&]safe=1/.test(location.search);
-  const runAddon = (a) => { try { new Function(a.code)(); } catch (e) { console.error('Add-on failed:', a.title, e); } };
+  const runAddon = (a) => { try { new Function(a.code)(); return ''; } catch (e) { console.error('Add-on failed:', a.title, e); return String(e && e.message || e); } };
   if (!SAFE) sb.rpc('get_addons').then((r) => { if (r && Array.isArray(r.data)) r.data.forEach(runAddon); });
 
   function featuresBox() {
     const ta = h('textarea', { rows: '3', placeholder: 'Describe the feature you want, in plain words', style: 'width:100%;background:var(--surf);border:2px solid var(--surf2);border-radius:12px;padding:12px;color:inherit;font:inherit' });
     const msg = h('small', { style: 'display:block;color:var(--dim);margin:8px 0' }, 'Takes about a minute. Nothing goes live until you turn it on. If something ever breaks, open the app with ?safe=1 on the end of the address to start without any added features.');
     const list = h('div', {});
+    const errs = {};
+    const callBuilder = async (payload) => {
+      const r = await fetch(sb.supabaseUrl + '/functions/v1/feature-builder', { method: 'POST', headers: { 'Content-Type': 'application/json', apikey: sb.supabaseKey }, body: JSON.stringify(Object.assign({ pw: masterPw }, payload)) });
+      const d = await r.json(); if (d.error) throw new Error(d.error); return d;
+    };
     const draw = async () => {
       try {
         const rows = await call('admin_list_addons');
-        list.replaceChildren(...(rows.length ? rows.map((a) => h('div', { style: 'border-top:1px solid var(--surf2);padding:8px 0' },
-          h('div', {}, (a.enabled ? '✅ ' : '📝 ') + a.title), a.notes ? h('small', { style: 'display:block;color:var(--dim)' }, a.notes) : '',
-          h('div', { class: 'row', style: 'margin:6px 0 0' },
-            h('button', { class: 'mini', onclick: () => { runAddon(a); toast('Trying it now. Reload the app to undo.'); try { dashboard(); } catch (e) {} } }, 'Try now'),
-            h('button', { class: 'mini' + (a.enabled ? '' : ' go'), onclick: async () => { try { await call('admin_set_addon', { aid: a.id, en: !a.enabled }); draw(); } catch (e) { alert(e.message); } } }, a.enabled ? 'Turn off' : 'Turn on for everyone'),
-            h('button', { class: 'mini bad', onclick: async () => { if (!confirm('Delete ' + a.title + '?')) return; try { await call('admin_delete_addon', { aid: a.id }); draw(); } catch (e) { alert(e.message); } } }, 'Delete')))) : [h('small', {}, 'No added features yet.')]));
+        list.replaceChildren(...(rows.length ? rows.map((a) => {
+          const fi = h('input', { placeholder: 'What is wrong, or what should change?', value: errs[a.id] ? 'It shows this error: ' + errs[a.id] : '' });
+          const fstat = h('small', { style: 'display:block;color:var(--dim);margin-top:4px' }, 'Makes a new fixed copy. Your original stays as it is.');
+          const fgo = h('button', { class: 'mini go', onclick: async () => {
+            if (!fi.value.trim()) return; fgo.disabled = true; fstat.textContent = 'Rebuilding… about a minute.';
+            try { const d = await callBuilder({ request: fi.value.trim(), refine_id: a.id }); fstat.textContent = 'Done: ' + d.title + '. ' + d.notes; draw(); }
+            catch (e) { fstat.textContent = 'Could not fix it: ' + e.message; }
+            fgo.disabled = false;
+          } }, 'Rebuild');
+          const fix = h('div', { style: 'display:none;margin-top:8px' }, fi, h('div', { class: 'row', style: 'margin:6px 0 0' }, fgo), fstat);
+          return h('div', { style: 'border-top:1px solid var(--surf2);padding:8px 0' },
+            h('div', {}, (a.enabled ? '✅ ' : '📝 ') + a.title), a.notes ? h('small', { style: 'display:block;color:var(--dim)' }, a.notes) : '',
+            h('div', { class: 'row', style: 'margin:6px 0 0' },
+              h('button', { class: 'mini', onclick: () => { const er = runAddon(a); if (er) { errs[a.id] = er; fi.value = 'It shows this error: ' + er; fix.style.display = 'block'; toast('That feature hit an error. Use Fix / improve.'); } else { toast('Trying it now. Reload the app to undo.'); try { dashboard(); } catch (e) {} } } }, 'Try now'),
+              h('button', { class: 'mini', onclick: () => { fix.style.display = fix.style.display === 'none' ? 'block' : 'none'; } }, 'Fix / improve'),
+              h('button', { class: 'mini' + (a.enabled ? '' : ' go'), onclick: async () => { try { await call('admin_set_addon', { aid: a.id, en: !a.enabled }); draw(); } catch (e) { alert(e.message); } } }, a.enabled ? 'Turn off' : 'Turn on for everyone'),
+              h('button', { class: 'mini bad', onclick: async () => { if (!confirm('Delete ' + a.title + '?')) return; try { await call('admin_delete_addon', { aid: a.id }); draw(); } catch (e) { alert(e.message); } } }, 'Delete')),
+            fix);
+        }) : [h('small', {}, 'No added features yet.')]));
       } catch (e) { list.textContent = 'Could not load features: ' + e.message; }
     };
     const btn = h('button', { class: 'go', onclick: async () => {
@@ -265,7 +283,7 @@
       b('🛡️ Hold as AI-generated', act(() => call('admin_hold_media', { mid: m.id, why: 'Looks AI-generated' }))),
       b('🙈 Hide from kids', act(() => call('admin_hold_media', { mid: m.id, why: 'Held by parent' }))),
       m.held ? b('↩ Show to kids again', act(() => call('admin_set_held', { mid: m.id, hold: false }))) : '',
-      b('🖼️ Change thumbnail', act(async () => { const u = prompt('Paste an image link for the thumbnail. Leave empty to go back to the original.', m.thumbnail_url || ''); if (u === null) throw new Error('Cancelled'); await call('admin_set_thumbnail', { mid: m.id, url: u }); })),
+      b('🖼️ Change thumbnail', () => { close(); thumbStudio(m); }),
       b('🗑️ Delete video', act(async () => { if (!confirm('Delete ' + m.title + '?')) throw new Error('Cancelled'); await call('admin_delete_media', { mid: m.id }); }), 'bad'),
       b('Close', close));
     document.body.append(ov);
@@ -323,5 +341,43 @@
     }
     return h('div', { class: 'box', id: 'v12-check', 'data-tab': 'settings' }, h('h3', {}, '🩺 Check all features'),
       h('small', { style: 'display:block;color:var(--dim);margin-bottom:8px' }, 'Tests every feature and tells you what is working. Safe: it does not change anything.'), btn, out);
+  }
+
+  /* ---------- 10. thumbnail studio: video frames or real calming landscape photos ---------- */
+  function thumbStudio(m) {
+    const yid = (typeof ytId === 'function') ? ytId(m.video_url) : null;
+    const close = () => ov.remove();
+    const apply = async (url) => { try { await call('admin_set_thumbnail', { mid: m.id, url }); await loadMedia(); close(); home(); toast('Thumbnail changed.'); } catch (e) { alert(e.message); } };
+    const gridCss = 'display:grid;grid-template-columns:repeat(auto-fill,minmax(140px,1fr));gap:10px;width:100%;max-width:700px';
+    const tile = (label, url, shown) => h('button', { class: 'card', style: 'padding:6px', onclick: () => apply(url) },
+      h('img', { src: shown || url, alt: label, style: 'width:100%;aspect-ratio:16/9;object-fit:cover;border-radius:10px;background:var(--surf2)' }), h('small', { style: 'color:var(--dim)' }, label));
+    const grid = h('div', { style: gridCss });
+    grid.append(tile('Original (reset)', '', yid ? 'https://i.ytimg.com/vi/' + yid + '/hqdefault.jpg' : ''));
+    if (yid) [['Frame 1', 'hq1'], ['Frame 2', 'hq2'], ['Frame 3', 'hq3'], ['Widescreen', 'maxresdefault']].forEach(([l, f]) => grid.append(tile(l, 'https://i.ytimg.com/vi/' + yid + '/' + f + '.jpg')));
+
+    const photos = h('div', { style: gridCss });
+    const q = h('input', { value: 'calm lake landscape', placeholder: 'What kind of calm photo? (lake, forest, mountains…)' });
+    const search = async () => {
+      photos.replaceChildren(h('small', { style: 'color:var(--dim)' }, 'Searching…'));
+      try {
+        const url = 'https://commons.wikimedia.org/w/api.php?action=query&generator=search&gsrnamespace=6&gsrlimit=40&gsrsearch=' + encodeURIComponent(q.value.trim() + ' filetype:bitmap') +
+          '&prop=imageinfo&iiprop=url|size|mime|extmetadata&iiurlwidth=640&format=json&formatversion=2&origin=*';
+        const r = await fetch(url); const d = await r.json();
+        const pages = (d.query && d.query.pages) || [];
+        const good = pages.map((p) => ({ title: p.title || '', i: (p.imageinfo || [])[0] })).filter((x) => x.i && x.i.mime === 'image/jpeg' && x.i.width >= 1000 && x.i.width > x.i.height * 1.3 && x.i.thumburl && x.i.thumburl.length < 900 && !/map|diagram|flag|logo|coat|chart|poster|painting|drawing|stamp|postcard/i.test(x.title)).slice(0, 12);
+        photos.replaceChildren(...(good.length ? good.map((x, n) => tile(((x.i.extmetadata && x.i.extmetadata.LicenseShortName && x.i.extmetadata.LicenseShortName.value) || 'Photo') + ' · ' + (n + 1), x.i.thumburl)) : [h('small', { style: 'color:var(--dim)' }, 'No good photos found. Try different words.')]));
+      } catch (e) { photos.replaceChildren(h('small', { style: 'color:var(--dim)' }, 'Could not search right now: ' + e.message)); }
+    };
+    q.addEventListener('keydown', (e) => { e.stopPropagation(); if (e.key === 'Enter') search(); });
+    const chips = h('div', { class: 'row' }, ...['Calm lake', 'Misty forest', 'Mountains', 'Ocean waves', 'Green meadow', 'Sunset sky', 'Snowy woods', 'Desert dunes'].map((c) =>
+      h('button', { class: 'mini', onclick: () => { q.value = c.toLowerCase() + ' landscape'; search(); } }, c)));
+    const ov = h('div', { class: 'overlay', style: 'z-index:99991;justify-content:flex-start;overflow:auto' },
+      h('h3', {}, 'Thumbnail for ' + m.title), h('small', { style: 'color:var(--dim)' }, 'Tap a picture to use it.'), grid,
+      h('div', { style: 'width:100%;max-width:700px' }, h('h3', {}, '🌄 Real calming photos'),
+        h('small', { style: 'display:block;color:var(--dim);margin-bottom:6px' }, 'Real landscape photos from Wikimedia Commons (free to use).'), chips, q, h('div', { class: 'row', style: 'margin-top:8px' }, h('button', { class: 'go', onclick: search }, 'Search photos'))),
+      photos,
+      h('div', { class: 'row' }, h('button', { onclick: () => { const u = prompt('Paste an image link'); if (u) apply(u.trim()); } }, 'Paste an image link'), h('button', { onclick: close }, 'Close')));
+    document.body.append(ov);
+    search();
   }
 })();
