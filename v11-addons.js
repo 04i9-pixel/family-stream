@@ -113,7 +113,6 @@
     if (!frame || frame.querySelector('.v12-shield')) return;
     frame.style.position = 'relative';
     const mk = (css) => { const d = document.createElement('div'); d.className = 'v12-shield'; d.style.cssText = 'position:absolute;z-index:5;background:transparent;' + css; return d; };
-    frame.append(mk('top:0;left:0;right:0;height:64px'));
     const f = frame.querySelector('iframe');
     if (f) { f.setAttribute('allowfullscreen', ''); const al = f.getAttribute('allow') || ''; if (!/fullscreen/.test(al)) f.setAttribute('allow', (al ? al + '; ' : '') + 'fullscreen'); }
     if (f && !f.hasAttribute('sandbox')) { f.setAttribute('sandbox', 'allow-scripts allow-same-origin allow-presentation'); f.src = f.src + (f.src.indexOf('disablekb') < 0 ? '&disablekb=1' : ''); }
