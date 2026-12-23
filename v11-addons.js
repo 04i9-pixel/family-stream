@@ -71,7 +71,7 @@
     }
   };
 
-  /* ---------- 2. YouTube lock for kids: no fullscreen/keyboard, no title or logo links, no end-screen hopping ---------- */
+  /* ---------- 2. YouTube lock for kids: no keyboard shortcuts, no title links, no end-screen hopping (fullscreen allowed) ---------- */
   const _playYouTube = playYouTube;
   playYouTube = async function (m, yid) {
     const kid = me && !me.is_parent;
@@ -81,10 +81,22 @@
         if (!YT.Player.__v12) {
           const Orig = YT.Player;
           const W = function (el, opts) {
-            opts = opts || {}; opts.playerVars = Object.assign({}, opts.playerVars, { fs: 0, disablekb: 1, rel: 0, iv_load_policy: 3, cc_load_policy: 0 });
+            opts = opts || {}; opts.playerVars = Object.assign({}, opts.playerVars, { fs: 1, disablekb: 1, rel: 0, iv_load_policy: 3, cc_load_policy: 0 });
             opts.events = opts.events || {};
             const prev = opts.events.onStateChange;
             opts.events.onStateChange = (ev) => { if (ev.data === 0) { try { ev.target.stopVideo(); } catch (e) {} } if (prev) prev(ev); };
+            const holder = typeof el === 'string' ? document.getElementById(el) : el;
+            if (holder && holder.tagName !== 'IFRAME' && opts.videoId) {
+              const pv = Object.assign({ enablejsapi: 1, origin: location.origin }, opts.playerVars);
+              const f = document.createElement('iframe');
+              f.src = 'https://www.youtube-nocookie.com/embed/' + opts.videoId + '?' + Object.keys(pv).map((k) => k + '=' + encodeURIComponent(pv[k])).join('&');
+              f.setAttribute('sandbox', 'allow-scripts allow-same-origin allow-presentation');
+              f.setAttribute('allow', 'autoplay; encrypted-media; fullscreen');
+              f.setAttribute('allowfullscreen', '');
+              f.style.cssText = 'width:100%;height:100%;border:0;display:block';
+              holder.replaceWith(f);
+              return new Orig(f, { events: opts.events });
+            }
             return new Orig(el, opts);
           };
           W.__v12 = true; Object.keys(Orig).forEach((k) => { W[k] = Orig[k]; }); W.prototype = Orig.prototype;
@@ -101,9 +113,10 @@
     if (!frame || frame.querySelector('.v12-shield')) return;
     frame.style.position = 'relative';
     const mk = (css) => { const d = document.createElement('div'); d.className = 'v12-shield'; d.style.cssText = 'position:absolute;z-index:5;background:transparent;' + css; return d; };
-    frame.append(mk('top:0;left:0;right:0;height:64px'), mk('bottom:0;right:0;width:130px;height:46px'));
+    frame.append(mk('top:0;left:0;right:0;height:64px'));
     const f = frame.querySelector('iframe');
-    if (f && f.src && f.src.indexOf('enablejsapi') < 0 && f.src.indexOf('fs=0') < 0) f.src += '&fs=0&disablekb=1';
+    if (f) { f.setAttribute('allowfullscreen', ''); const al = f.getAttribute('allow') || ''; if (!/fullscreen/.test(al)) f.setAttribute('allow', (al ? al + '; ' : '') + 'fullscreen'); }
+    if (f && !f.hasAttribute('sandbox')) { f.setAttribute('sandbox', 'allow-scripts allow-same-origin allow-presentation'); f.src = f.src + (f.src.indexOf('disablekb') < 0 ? '&disablekb=1' : ''); }
   }
 
   /* ---------- 3. parent dashboard: held-video review + ideas box ---------- */
@@ -198,15 +211,16 @@
     const pill = document.querySelector('#app .pin .pill'); if (!pill || document.getElementById('v12-code')) return;
     const old = [...document.querySelectorAll('#app .pin button')].find((b) => /parent sign-in/i.test(b.textContent));
     if (old) (old.parentElement.tagName === 'P' ? old.parentElement : old).style.display = 'none';
-    let parent = false;
+    let parent = false, pt = null;
+    const submitParent = () => { const v = inp.value; if (!v) return; masterScreen(); const pw = document.querySelector('#app input[type=password]'), go = document.querySelector('#app button.go'); if (pw && go) { pw.value = v; go.click(); } };
     const inp = h('input', { id: 'v12-code', type: 'password', inputmode: 'numeric', autocomplete: 'off', placeholder: 'Enter your 4-digit PIN', 'aria-label': 'PIN', style: 'text-align:center;max-width:300px;margin:0 auto' });
-    const setMode = (p) => { parent = p; inp.value = ''; inp.type = 'password'; inp.setAttribute('inputmode', p ? 'text' : 'numeric'); inp.placeholder = p ? 'Parent password, then Enter' : 'Enter your 4-digit PIN'; inp.style.borderColor = p ? 'var(--gold)' : ''; inp.focus(); };
+    const setMode = (p) => { parent = p; inp.value = ''; inp.type = 'password'; inp.setAttribute('inputmode', p ? 'text' : 'numeric'); inp.placeholder = p ? 'Parent password' : 'Enter your 4-digit PIN'; inp.style.borderColor = p ? 'var(--gold)' : ''; inp.focus(); };
     inp.addEventListener('keydown', (e) => {
       e.stopPropagation();
-      if (e.key === 'Enter' && parent && inp.value) { const v = inp.value; masterScreen(); const pw = document.querySelector('#app input[type=password]'), go = document.querySelector('#app button.go'); if (pw && go) { pw.value = v; go.click(); } }
+      if (e.key === 'Enter' && parent && inp.value) { clearTimeout(pt); submitParent(); }
     });
     inp.addEventListener('input', () => {
-      if (parent) return;
+      if (parent) { clearTimeout(pt); if (inp.value.length >= 4) pt = setTimeout(submitParent, 1200); return; }
       inp.value = inp.value.replace(/\D/g, '').slice(0, 4);
       if (inp.value.length === 4) { inp.value.split('').forEach((d) => { const k = document.querySelector('.keys button[aria-label="' + d + '"]'); if (k) k.click(); }); inp.value = ''; }
     });
