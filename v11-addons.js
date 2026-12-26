@@ -2,7 +2,7 @@
    Look changes (calm mode, single login box) stay OFF until you approve them.
    Preview on one device: open the app with ?preview=calm,login  (turn off with ?preview=off) */
 (function () {
-  const ENABLED = { calm: true, login: true, kididea: false }; // approved by Chelsea
+  const ENABLED = { calm: true, login: true, kididea: false, ytstrict: true }; // approved by Chelsea
 
   /* ---------- preview switch ---------- */
   try {
@@ -81,12 +81,13 @@
         if (!YT.Player.__v12) {
           const Orig = YT.Player;
           const W = function (el, opts) {
-            opts = opts || {}; opts.playerVars = Object.assign({}, opts.playerVars, { fs: 1, disablekb: 1, rel: 0, iv_load_policy: 3, cc_load_policy: 0 });
+            opts = opts || {}; if (window.__fsStart && window.__fsNow && opts.videoId === window.__fsNow.yid) { opts.playerVars = Object.assign({ start: Math.floor(window.__fsStart) }, opts.playerVars); window.__fsStart = 0; }
+            opts.playerVars = Object.assign({}, opts.playerVars, { fs: 1, disablekb: 1, rel: 0, iv_load_policy: 3, cc_load_policy: 0 });
             opts.events = opts.events || {};
             const prev = opts.events.onStateChange;
             opts.events.onStateChange = (ev) => { if (ev.data === 0) { try { ev.target.stopVideo(); } catch (e) {} } if (prev) prev(ev); };
             const holder = typeof el === 'string' ? document.getElementById(el) : el;
-            if (holder && holder.tagName !== 'IFRAME' && opts.videoId) {
+            if (flags.ytstrict && holder && holder.tagName !== 'IFRAME' && opts.videoId) {
               const pv = Object.assign({ enablejsapi: 1, origin: location.origin }, opts.playerVars);
               const f = document.createElement('iframe');
               f.src = 'https://www.youtube-nocookie.com/embed/' + opts.videoId + '?' + Object.keys(pv).map((k) => k + '=' + encodeURIComponent(pv[k])).join('&');
@@ -104,18 +105,20 @@
         }
       } catch (e) {}
     }
+    if (kid) window.__fsNow = { m, yid };
     const r = await _playYouTube.apply(this, arguments);
     if (kid) setTimeout(shieldPlayer, 400);
     return r;
   };
   function shieldPlayer() {
     const frame = document.querySelector('#app .ytframe') || document.querySelector('#app .wrap div[style*="aspect-ratio"]');
-    if (!frame || frame.querySelector('.v12-shield')) return;
+    if (!frame) return;
+    document.querySelectorAll('.v12-shield').forEach((x) => x.remove());
     frame.style.position = 'relative';
     const mk = (css) => { const d = document.createElement('div'); d.className = 'v12-shield'; d.style.cssText = 'position:absolute;z-index:5;background:transparent;' + css; return d; };
     const f = frame.querySelector('iframe');
     if (f) { f.setAttribute('allowfullscreen', ''); const al = f.getAttribute('allow') || ''; if (!/fullscreen/.test(al)) f.setAttribute('allow', (al ? al + '; ' : '') + 'fullscreen'); }
-    if (f && !f.hasAttribute('sandbox')) { f.setAttribute('sandbox', 'allow-scripts allow-same-origin allow-presentation'); f.src = f.src + (f.src.indexOf('disablekb') < 0 ? '&disablekb=1' : ''); }
+    if (f && flags.ytstrict && !f.hasAttribute('sandbox')) { f.setAttribute('sandbox', 'allow-scripts allow-same-origin allow-presentation'); f.src = f.src + (f.src.indexOf('disablekb') < 0 ? '&disablekb=1' : ''); }
   }
 
   /* ---------- 3. parent dashboard: held-video review + ideas box ---------- */
@@ -128,7 +131,8 @@
   function addDashBoxes() {
     const wrap = document.querySelector('#app .wrap'); if (!wrap) return;
     const first = wrap.querySelector('.box');
-    [lookBox, checkBox, heldBox, secBox, featuresBox, ideasBox].forEach((fn) => { const b = fn(); if (b && !document.getElementById(b.id)) { first ? wrap.insertBefore(b, first) : wrap.append(b); } });
+    [lookBox, checkBox, heldBox, secBox, browseBox, featuresBox, ideasBox].forEach((fn) => { const b = fn(); if (b && !document.getElementById(b.id)) { first ? wrap.insertBefore(b, first) : wrap.append(b); } });
+    try { addDurationPicker(); } catch (e) { console.error(e); }
   }
   function swap(id, fn) { const old = document.getElementById(id); if (old) old.replaceWith(fn()); }
 
@@ -234,7 +238,7 @@
   /* ---------- saved switches (uses your existing get_flags / admin_set_flag) ---------- */
   sb.rpc('get_flags').then((r) => {
     if (!r || !r.data) return;
-    ['calm', 'login', 'kididea'].forEach((k) => { if (typeof r.data[k] === 'boolean') flags[k] = r.data[k]; });
+    ['calm', 'login', 'kididea', 'ytstrict'].forEach((k) => { if (typeof r.data[k] === 'boolean') flags[k] = r.data[k]; });
     applyCalm(); if (on('login')) enhanceLogin(); try { applyKidIdea(); } catch (e) {}
   });
   function lookBox() {
@@ -250,7 +254,7 @@
     };
     return h('div', { class: 'box', id: 'v12-look' }, h('h3', {}, '🌙 Look settings'),
       h('small', { style: 'display:block;color:var(--dim);margin-bottom:8px' }, 'Calm mode mutes thumbnails. One login box lets you type the PIN or parent password right in the login box.'),
-      h('div', { class: 'row' }, mk('calm', 'Calm mode'), mk('login', 'One login box'), mk('kididea', 'Kid idea button')));
+      h('div', { class: 'row' }, mk('calm', 'Calm mode'), mk('login', 'One login box'), mk('kididea', 'Kid idea button'), mk('ytstrict', 'Strict YouTube lock')));
   }
 
   /* ---------- 6. organized parent dashboard: tabs ---------- */
@@ -387,7 +391,7 @@
       await t('Feature list', async () => { const d = await rpc('admin_list_addons', { pw: masterPw }); return d.length + ' saved, ' + d.filter((a) => a.enabled).length + ' on'; });
       await t('Hold / thumbnail / idea tools', async () => { await rpc('admin_hold_media', { pw: masterPw, mid: NIL, why: 'check' }); await rpc('admin_set_held', { pw: masterPw, mid: NIL, hold: false }); await rpc('admin_set_thumbnail', { pw: masterPw, mid: NIL, url: '' }); await rpc('admin_set_idea_status', { pw: masterPw, fid: NIL, st: 'idea' }); return 'all four respond'; }, 'Ask for help with these.');
       await t('Security guard', async () => (window.__fsGuard ? 'active, ' + (window.__fsBlocked || []).length + ' blocked' : { warn: 'not running' }));
-      await t('App version on this device', async () => (window.__fsVersion === '2026-12-21-d' ? 'newest (' + window.__fsVersion + ')' : { warn: 'old copy. Upload the newest v11-addons.js and reopen the app.' }));
+      await t('App version on this device', async () => (window.__fsVersion === '2026-12-24-f' ? 'newest (' + window.__fsVersion + ')' : { warn: 'old copy. Upload the newest v11-addons.js and reopen the app.' }));
       await t('Kid idea button', async () => { const r = await sb.rpc('submit_idea', { input_pin: 'none', t: 'check', d: null }); if (r.error) throw r.error; return (flags.kididea ? 'switched ON' : 'switched OFF in Look settings') + ', sending works'; });
       await t('Kid YouTube lock', async () => (String(playYouTube).indexOf('shieldPlayer') > -1 ? 'active for kids' : { warn: 'not active' }));
       await t('Calm mode on screen', async () => (flags.calm ? (document.getElementById('v12-calm') ? 'applied' : { warn: 'on, but not applied until you reload' }) : 'off'));
@@ -500,5 +504,149 @@
     document.body.append(btn);
   }
   setInterval(() => { try { applyKidIdea(); } catch (e) {} }, 1500);
-  window.__fsVersion = '2026-12-21-d';
+  window.__fsVersion = '2026-12-24-f';
+
+  /* ---------- 11. alerts, screen-off and time-up messages break out of fullscreen ---------- */
+  function removePlayer() {
+    try { if (window.__yt && window.__yt.destroy) window.__yt.destroy(); } catch (e) {}
+    window.__yt = null;
+    document.querySelectorAll('#app iframe[src*="youtube"]').forEach((f) => f.remove());
+  }
+  function breakFullscreen() {
+    if (!window.__fsPaused || Date.now() - window.__fsPaused.at > 20000) {
+      let ytOn = false; try { ytOn = !!(window.__yt && window.__yt.getPlayerState && window.__yt.getPlayerState() === 1); } catch (e) {}
+      window.__fsPaused = { yt: ytOn, vids: [...document.querySelectorAll('video,audio')].filter((m) => !m.paused), at: Date.now() };
+    }
+    let t = 0; try { t = window.__yt && window.__yt.getCurrentTime ? window.__yt.getCurrentTime() : 0; } catch (e) {}
+    try { if (window.__yt && window.__yt.pauseVideo) window.__yt.pauseVideo(); } catch (e) {}
+    document.querySelectorAll('video,audio').forEach((m) => { try { m.pause(); if (m.webkitExitFullscreen) m.webkitExitFullscreen(); } catch (e) {} });
+    try { if (document.fullscreenElement || document.webkitFullscreenElement) (document.exitFullscreen || document.webkitExitFullscreen).call(document); } catch (e) {}
+    const iphone = /iPhone|iPod/.test(navigator.userAgent);
+    setTimeout(() => {
+      if (document.fullscreenElement || document.webkitFullscreenElement || iphone) {
+        if (window.__yt && window.__fsNow) { window.__fsResume = { t, at: Date.now() }; removePlayer(); }
+      }
+    }, 350);
+  }
+  function resumeVideo() {
+    if (document.querySelector('.overlay.alert, #v7-lock')) return;       // still blocked, wait
+    const pz = window.__fsPaused; window.__fsPaused = null;
+    const r = window.__fsResume;
+    if (!r && pz && Date.now() - pz.at < 15 * 60 * 1000) {                // video was only paused: press play again
+      try { if (pz.yt && window.__yt && window.__yt.playVideo) window.__yt.playVideo(); } catch (e) {}
+      pz.vids.forEach((m) => { try { m.play(); } catch (e) {} });
+      return;
+    }
+    if (!r) return;
+    window.__fsResume = null;
+    if (Date.now() - r.at > 15 * 60 * 1000 || !window.__fsNow) return;      // too old
+    if (!document.querySelector('#app .ytframe, #app .wrap div[style*="aspect-ratio"]')) return;  // kid already left the player
+    window.__fsStart = r.t;
+    try { playYouTube(window.__fsNow.m, window.__fsNow.yid); } catch (e) { console.error(e); }
+  }
+  const urgentOverlay = (n) => n.nodeType === 1 && n.classList && n.classList.contains('overlay') && !/^999/.test(String(n.style && n.style.zIndex || ''));
+  if (document.body) new MutationObserver((muts) => { for (const m of muts) { for (const n of m.addedNodes) if (urgentOverlay(n)) { if (n.classList.contains('alert')) startAlertTimer(n); breakFullscreen(); return; } for (const n of m.removedNodes) if (urgentOverlay(n)) { setTimeout(resumeVideo, 400); } } }).observe(document.body, { childList: true, subtree: true });
+  // a lock or alert that is already showing must also win if the video was put back into fullscreen
+  setInterval(() => { if ((document.fullscreenElement || document.webkitFullscreenElement) && document.querySelector('.overlay.alert, #v7-lock')) breakFullscreen(); }, 2000);
+
+  /* ---------- 12. attention grabber with a duration ---------- */
+  const _rpcOrig = sb.rpc.bind(sb);
+  sb.rpc = function (fn, args) {
+    if (fn === 'admin_send_alert' && args) {
+      let secs = 0; try { secs = parseInt(localStorage.getItem('fs-alert-secs') || '0', 10) || 0; } catch (e) {}
+      if (secs > 0) return _rpcOrig('admin_send_alert2', Object.assign({}, args, { secs }));
+    }
+    return _rpcOrig(fn, args);
+  };
+  function addDurationPicker() {
+    const box = [...document.querySelectorAll('#app .wrap .box')].find((b) => ((b.querySelector('h3') || {}).textContent || '').startsWith('Attention grabber'));
+    if (!box || box.querySelector('#v12-dur')) return;
+    const sel = h('select', { id: 'v12-dur', style: 'width:auto' }, ...[[0, 'Until they tap \u201cGot it\u201d'], [10, '10 seconds'], [20, '20 seconds'], [30, '30 seconds'], [60, '1 minute'], [120, '2 minutes'], [300, '5 minutes']].map(([v, l]) => h('option', { value: String(v) }, l)));
+    try { sel.value = localStorage.getItem('fs-alert-secs') || '0'; } catch (e) {}
+    sel.addEventListener('change', () => { try { localStorage.setItem('fs-alert-secs', sel.value); } catch (e) {} });
+    box.append(h('div', { class: 'row', style: 'margin-top:8px;align-items:center' }, 'Show for', sel),
+      h('small', { style: 'display:block;color:var(--dim)' }, 'When the time is up, the kid goes right back to their video at the same spot.'));
+  }
+  async function startAlertTimer(ov) {
+    if (!me || me.is_parent) return;
+    const text = (ov.querySelector('h1') || {}).textContent; if (!text) return;
+    let row = null;
+    try { const r = await sb.from('attention_alerts').select('duration_seconds,created_at').eq('message', text).order('created_at', { ascending: false }).limit(1); row = r.data && r.data[0]; } catch (e) {}
+    if (!row || !row.duration_seconds || Date.now() - new Date(row.created_at).getTime() > 10 * 60000 || !document.body.contains(ov)) return;
+    ov.querySelectorAll('button').forEach((b) => { b.style.display = 'none'; });
+    let left = row.duration_seconds;
+    const cd = h('div', { style: 'font-size:20px;opacity:.8' }, 'Back to your video in ' + left + 's');
+    ov.append(cd);
+    const iv = setInterval(() => {
+      if (!document.body.contains(ov)) { clearInterval(iv); return; }
+      left--;
+      if (left <= 0) { clearInterval(iv); try { speechSynthesis.cancel(); } catch (e) {} ov.remove(); } else cd.textContent = 'Back to your video in ' + left + 's';
+    }, 1000);
+  }
+
+  /* ---------- 13. browse a creator's older videos, 15 at a time, and pick which to add ---------- */
+  function browseBox() {
+    const creatorSel = h('select', { style: 'width:100%' }, h('option', { value: '' }, 'Loading creators…'));
+    const pasteIn = h('input', { placeholder: 'Or paste a channel link / @name (not in your list yet)', style: 'margin-top:8px' });
+    const pasteName = h('input', { placeholder: 'Name to show for that creator', style: 'margin-top:8px' });
+    const status = h('small', { style: 'display:block;color:var(--dim);margin:8px 0' }, 'Pick a creator, then tap \u201cShow 15\u201d. You choose which ones to add.');
+    const list = h('div', {}), actions = h('div', { class: 'row', style: 'margin-top:8px' });
+    let creators = [], cur = null, usedCursor = '', nextCursor = '', page = [], ticks = {};
+    const store = (k, v) => { try { v == null ? localStorage.removeItem(k) : localStorage.setItem(k, v); } catch (e) {} };
+    const fetchStore = (k) => { try { return localStorage.getItem(k) || ''; } catch (e) { return ''; } };
+    const sk = () => 'fs-browse-' + (cur && cur.cid || cur && cur.url || '');
+    call('admin_list_creators').then((d) => { creators = d || []; creatorSel.replaceChildren(h('option', { value: '' }, 'Choose a creator\u2026'), ...creators.map((c, i) => h('option', { value: String(i) }, c.name))); }).catch((e) => { creatorSel.replaceChildren(h('option', { value: '' }, 'Could not load creators: ' + e.message)); });
+    const inLibrary = (id) => (media || []).some((m) => (m.video_url || '').indexOf(id) > -1);
+    function pick() {
+      const c = creators[+creatorSel.value];
+      cur = c ? { name: c.name, cid: c.channel_id, url: c.channel_url || c.channel_id } : null;
+      list.replaceChildren(); actions.replaceChildren(); page = []; ticks = {};
+      if (!cur) return;
+      usedCursor = fetchStore(sk()); nextCursor = usedCursor;
+      status.textContent = usedCursor ? 'Continuing where you left off. Tap \u201cShow 15\u201d.' : 'Starting from the newest. Tap \u201cShow 15\u201d.';
+      actions.append(h('button', { class: 'go', onclick: () => load() }, 'Show 15'), usedCursor ? h('button', { class: 'mini', onclick: () => { store(sk(), null); pick(); } }, 'Start over') : '');
+    }
+    creatorSel.addEventListener('change', pick);
+    async function load() {
+      let target = cur;
+      if (!target) { const u = pasteIn.value.trim(), n = pasteName.value.trim(); if (!u || !n) { status.textContent = 'Choose a creator, or paste a link and a name.'; return; } target = cur = { name: n, cid: '', url: u }; }
+      status.textContent = 'Loading\u2026'; actions.querySelectorAll('button').forEach((b) => { b.disabled = true; });
+      try {
+        const r = await fetch(sb.supabaseUrl + '/functions/v1/import-creator', { method: 'POST', headers: { 'Content-Type': 'application/json', apikey: sb.supabaseKey }, body: JSON.stringify({ pw: masterPw, channel: target.url, name: target.name, browse: true, cursor: nextCursor }) });
+        const d = await r.json(); if (d.error) throw new Error(d.error);
+        if (!cur.cid) cur.cid = d.cid;
+        usedCursor = nextCursor; nextCursor = d.cursor || ''; store(sk(), usedCursor || null);
+        page = d.items || []; ticks = {}; render(!d.cursor);
+      } catch (e) { status.textContent = 'Could not load: ' + e.message; actions.querySelectorAll('button').forEach((b) => { b.disabled = false; }); }
+    }
+    function render(atEnd) {
+      list.replaceChildren(...page.map((v) => {
+        const have = inLibrary(v.id);
+        const cb = h('input', { type: 'checkbox', style: 'width:auto;flex:none' }); cb.disabled = have;
+        cb.addEventListener('change', () => { ticks[v.id] = cb.checked; refreshBtn(); });
+        return h('label', { style: 'display:flex;gap:10px;align-items:center;padding:8px 0;border-top:1px solid var(--surf2)' }, cb,
+          h('img', { src: 'https://i.ytimg.com/vi/' + v.id + '/mqdefault.jpg', alt: '', style: 'width:110px;aspect-ratio:16/9;object-fit:cover;border-radius:8px;flex:none;background:var(--surf2)' }),
+          h('div', {}, h('div', {}, v.title || 'Untitled'), h('small', { style: 'color:var(--dim)' }, have ? '\u2713 already in your library' : (v.published ? 'about ' + v.published : ''))));
+      }));
+      status.textContent = page.length ? 'Tick the ones you want. Nothing is added until you tap Add.' : 'No more videos found.';
+      if (atEnd && page.length) status.textContent += ' This is the last page YouTube listed.';
+      actions.replaceChildren(
+        h('button', { class: 'mini', onclick: () => { page.forEach((v) => { if (!inLibrary(v.id)) ticks[v.id] = true; }); list.querySelectorAll('input[type=checkbox]:not(:disabled)').forEach((c) => { c.checked = true; }); refreshBtn(); } }, 'Select all'),
+        h('button', { class: 'mini', onclick: () => { ticks = {}; list.querySelectorAll('input[type=checkbox]').forEach((c) => { c.checked = false; }); refreshBtn(); } }, 'Select none'),
+        h('button', { class: 'go', id: 'v12-addsel', onclick: addSelected }, ''),
+        nextCursor ? h('button', { onclick: () => load() }, 'Skip these, show next 15') : '');
+      refreshBtn();
+    }
+    function refreshBtn() { const b = document.getElementById('v12-addsel'); if (!b) return; const n = Object.values(ticks).filter(Boolean).length; b.textContent = '\u2705 Add ' + n + (nextCursor ? ' and show next 15' : ''); }
+    async function addSelected() {
+      const items = page.filter((v) => ticks[v.id]).map((v) => ({ id: v.id, title: v.title, published: v.published || '' }));
+      try {
+        if (items.length) { const r = await call('admin_import_videos', { cname: cur.name, cid: cur.cid, curl: String(cur.url).slice(0, 300), items }); toast('Added ' + (r && r.added != null ? r.added : items.length) + ' video' + (items.length === 1 ? '' : 's') + '.'); await loadMedia(); }
+        if (nextCursor) load(); else { status.textContent = items.length ? 'Added. That was the last page.' : 'Nothing selected.'; render(true); }
+      } catch (e) { alert(e.message); }
+    }
+    return h('div', { class: 'box', id: 'v12-browse', 'data-tab': 'videos' }, h('h3', {}, '\ud83d\udd0e Browse older videos'),
+      h('small', { style: 'display:block;color:var(--dim);margin-bottom:8px' }, 'See a creator\u2019s videos 15 at a time, newest first, and add only the ones you want. It remembers where you stopped.'),
+      creatorSel, pasteIn, pasteName, status, actions, list);
+  }
 })();
