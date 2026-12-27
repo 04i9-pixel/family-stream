@@ -391,7 +391,7 @@
       await t('Feature list', async () => { const d = await rpc('admin_list_addons', { pw: masterPw }); return d.length + ' saved, ' + d.filter((a) => a.enabled).length + ' on'; });
       await t('Hold / thumbnail / idea tools', async () => { await rpc('admin_hold_media', { pw: masterPw, mid: NIL, why: 'check' }); await rpc('admin_set_held', { pw: masterPw, mid: NIL, hold: false }); await rpc('admin_set_thumbnail', { pw: masterPw, mid: NIL, url: '' }); await rpc('admin_set_idea_status', { pw: masterPw, fid: NIL, st: 'idea' }); return 'all four respond'; }, 'Ask for help with these.');
       await t('Security guard', async () => (window.__fsGuard ? 'active, ' + (window.__fsBlocked || []).length + ' blocked' : { warn: 'not running' }));
-      await t('App version on this device', async () => (window.__fsVersion === '2026-12-27-a' ? 'newest (' + window.__fsVersion + ')' : { warn: 'old copy. Upload the newest v11-addons.js and reopen the app.' }));
+      await t('App version on this device', async () => (window.__fsVersion === '2026-12-27-b' ? 'newest (' + window.__fsVersion + ')' : { warn: 'old copy. Upload the newest v11-addons.js and reopen the app.' }));
       await t('Kid idea button', async () => { const r = await sb.rpc('submit_idea', { input_pin: 'none', t: 'check', d: null }); if (r.error) throw r.error; return (flags.kididea ? 'switched ON' : 'switched OFF in Look settings') + ', sending works'; });
       await t('Import retry list', async () => { const q = await rpc('admin_list_import_queue', { pw: masterPw }); return (flags.failsafe ? 'auto-retry ON' : { warn: 'auto-retry is OFF in Look settings' }) + (q.length ? ', ' + q.length + ' waiting' : ', nothing waiting'); });
       await t('Kid YouTube lock', async () => (String(playYouTube).indexOf('shieldPlayer') > -1 ? 'active for kids' : { warn: 'not active' }));
@@ -505,7 +505,7 @@
     document.body.append(btn);
   }
   setInterval(() => { try { applyKidIdea(); } catch (e) {} }, 1500);
-  window.__fsVersion = '2026-12-27-a';
+  window.__fsVersion = '2026-12-27-b';
 
   /* ---------- 11. alerts, screen-off and time-up messages break out of fullscreen ---------- */
   function removePlayer() {
@@ -659,7 +659,7 @@
   }
 
   /* ---------- 14. fault switch: auto-retry, backup routes and a retry list for imports ---------- */
-  const RETRYABLE = /503|502|504|429|busy|timeout|timed out|Could not reach|try again|failed to fetch|network/i;
+  const RETRYABLE = /503|502|504|429|busy|timeout|timed out|Could not reach|try again|failed to fetch|network|Could not find that channel|work out that channel|YouTube answered/i;
   const _importCreatorRaw = importCreator;
   importCreator = async function (name, channel) {
     if (!flags.failsafe) return _importCreatorRaw.apply(this, arguments);
