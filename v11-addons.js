@@ -2,7 +2,7 @@
    Look changes (calm mode, single login box) stay OFF until you approve them.
    Preview on one device: open the app with ?preview=calm,login  (turn off with ?preview=off) */
 (function () {
-  const ENABLED = { calm: true, login: true, kididea: false, ytstrict: true }; // approved by Chelsea
+  const ENABLED = { calm: true, login: true, kididea: false, ytstrict: true, failsafe: true }; // approved by Chelsea
 
   /* ---------- preview switch ---------- */
   try {
@@ -131,7 +131,7 @@
   function addDashBoxes() {
     const wrap = document.querySelector('#app .wrap'); if (!wrap) return;
     const first = wrap.querySelector('.box');
-    [lookBox, checkBox, heldBox, secBox, browseBox, featuresBox, ideasBox].forEach((fn) => { const b = fn(); if (b && !document.getElementById(b.id)) { first ? wrap.insertBefore(b, first) : wrap.append(b); } });
+    [lookBox, checkBox, heldBox, secBox, browseBox, queueBox, featuresBox, ideasBox].forEach((fn) => { const b = fn(); if (b && !document.getElementById(b.id)) { first ? wrap.insertBefore(b, first) : wrap.append(b); } });
     try { addDurationPicker(); } catch (e) { console.error(e); }
   }
   function swap(id, fn) { const old = document.getElementById(id); if (old) old.replaceWith(fn()); }
@@ -238,7 +238,7 @@
   /* ---------- saved switches (uses your existing get_flags / admin_set_flag) ---------- */
   sb.rpc('get_flags').then((r) => {
     if (!r || !r.data) return;
-    ['calm', 'login', 'kididea', 'ytstrict'].forEach((k) => { if (typeof r.data[k] === 'boolean') flags[k] = r.data[k]; });
+    ['calm', 'login', 'kididea', 'ytstrict', 'failsafe'].forEach((k) => { if (typeof r.data[k] === 'boolean') flags[k] = r.data[k]; });
     applyCalm(); if (on('login')) enhanceLogin(); try { applyKidIdea(); } catch (e) {}
   });
   function lookBox() {
@@ -254,7 +254,7 @@
     };
     return h('div', { class: 'box', id: 'v12-look' }, h('h3', {}, '🌙 Look settings'),
       h('small', { style: 'display:block;color:var(--dim);margin-bottom:8px' }, 'Calm mode mutes thumbnails. One login box lets you type the PIN or parent password right in the login box.'),
-      h('div', { class: 'row' }, mk('calm', 'Calm mode'), mk('login', 'One login box'), mk('kididea', 'Kid idea button'), mk('ytstrict', 'Strict YouTube lock')));
+      h('div', { class: 'row' }, mk('calm', 'Calm mode'), mk('login', 'One login box'), mk('kididea', 'Kid idea button'), mk('ytstrict', 'Strict YouTube lock'), mk('failsafe', 'Auto-retry & backup')));
   }
 
   /* ---------- 6. organized parent dashboard: tabs ---------- */
@@ -391,8 +391,9 @@
       await t('Feature list', async () => { const d = await rpc('admin_list_addons', { pw: masterPw }); return d.length + ' saved, ' + d.filter((a) => a.enabled).length + ' on'; });
       await t('Hold / thumbnail / idea tools', async () => { await rpc('admin_hold_media', { pw: masterPw, mid: NIL, why: 'check' }); await rpc('admin_set_held', { pw: masterPw, mid: NIL, hold: false }); await rpc('admin_set_thumbnail', { pw: masterPw, mid: NIL, url: '' }); await rpc('admin_set_idea_status', { pw: masterPw, fid: NIL, st: 'idea' }); return 'all four respond'; }, 'Ask for help with these.');
       await t('Security guard', async () => (window.__fsGuard ? 'active, ' + (window.__fsBlocked || []).length + ' blocked' : { warn: 'not running' }));
-      await t('App version on this device', async () => (window.__fsVersion === '2026-12-24-f' ? 'newest (' + window.__fsVersion + ')' : { warn: 'old copy. Upload the newest v11-addons.js and reopen the app.' }));
+      await t('App version on this device', async () => (window.__fsVersion === '2026-12-27-a' ? 'newest (' + window.__fsVersion + ')' : { warn: 'old copy. Upload the newest v11-addons.js and reopen the app.' }));
       await t('Kid idea button', async () => { const r = await sb.rpc('submit_idea', { input_pin: 'none', t: 'check', d: null }); if (r.error) throw r.error; return (flags.kididea ? 'switched ON' : 'switched OFF in Look settings') + ', sending works'; });
+      await t('Import retry list', async () => { const q = await rpc('admin_list_import_queue', { pw: masterPw }); return (flags.failsafe ? 'auto-retry ON' : { warn: 'auto-retry is OFF in Look settings' }) + (q.length ? ', ' + q.length + ' waiting' : ', nothing waiting'); });
       await t('Kid YouTube lock', async () => (String(playYouTube).indexOf('shieldPlayer') > -1 ? 'active for kids' : { warn: 'not active' }));
       await t('Calm mode on screen', async () => (flags.calm ? (document.getElementById('v12-calm') ? 'applied' : { warn: 'on, but not applied until you reload' }) : 'off'));
       await t('AI screening in the background', async () => (flags.last_attention_check ? 'last ran ' + new Date(flags.last_attention_check).toLocaleString() : { warn: 'no report yet. It runs every 2 hours.' }));
@@ -504,7 +505,7 @@
     document.body.append(btn);
   }
   setInterval(() => { try { applyKidIdea(); } catch (e) {} }, 1500);
-  window.__fsVersion = '2026-12-24-f';
+  window.__fsVersion = '2026-12-27-a';
 
   /* ---------- 11. alerts, screen-off and time-up messages break out of fullscreen ---------- */
   function removePlayer() {
@@ -612,8 +613,15 @@
       if (!target) { const u = pasteIn.value.trim(), n = pasteName.value.trim(); if (!u || !n) { status.textContent = 'Choose a creator, or paste a link and a name.'; return; } target = cur = { name: n, cid: '', url: u }; }
       status.textContent = 'Loading\u2026'; actions.querySelectorAll('button').forEach((b) => { b.disabled = true; });
       try {
-        const r = await fetch(sb.supabaseUrl + '/functions/v1/import-creator', { method: 'POST', headers: { 'Content-Type': 'application/json', apikey: sb.supabaseKey }, body: JSON.stringify({ pw: masterPw, channel: target.url, name: target.name, browse: true, cursor: nextCursor }) });
-        const d = await r.json(); if (d.error) throw new Error(d.error);
+        let d, tries = 0;
+        for (;;) {
+          const r = await fetch(sb.supabaseUrl + '/functions/v1/import-creator', { method: 'POST', headers: { 'Content-Type': 'application/json', apikey: sb.supabaseKey }, body: JSON.stringify({ pw: masterPw, channel: target.url, name: target.name, browse: true, cursor: nextCursor }) });
+          d = await r.json().catch(() => ({ error: 'YouTube is busy right now.', retryable: true }));
+          if (!d.error || !(d.retryable || r.status >= 500) || !flags.failsafe || tries >= 3) break;
+          tries++; status.textContent = 'YouTube is busy. Trying again (' + tries + ' of 3)\u2026';
+          await new Promise((res) => setTimeout(res, (window.__fsDelays || [3000, 8000, 15000])[tries - 1]));
+        }
+        if (d.error) throw new Error(d.error);
         if (!cur.cid) cur.cid = d.cid;
         usedCursor = nextCursor; nextCursor = d.cursor || ''; store(sk(), usedCursor || null);
         page = d.items || []; ticks = {}; render(!d.cursor);
@@ -648,5 +656,45 @@
     return h('div', { class: 'box', id: 'v12-browse', 'data-tab': 'videos' }, h('h3', {}, '\ud83d\udd0e Browse older videos'),
       h('small', { style: 'display:block;color:var(--dim);margin-bottom:8px' }, 'See a creator\u2019s videos 15 at a time, newest first, and add only the ones you want. It remembers where you stopped.'),
       creatorSel, pasteIn, pasteName, status, actions, list);
+  }
+
+  /* ---------- 14. fault switch: auto-retry, backup routes and a retry list for imports ---------- */
+  const RETRYABLE = /503|502|504|429|busy|timeout|timed out|Could not reach|try again|failed to fetch|network/i;
+  const _importCreatorRaw = importCreator;
+  importCreator = async function (name, channel) {
+    if (!flags.failsafe) return _importCreatorRaw.apply(this, arguments);
+    const delays = window.__fsDelays || [3000, 8000, 15000, 30000];
+    let lastErr;
+    for (let i = 0; i <= delays.length; i++) {
+      try { return await _importCreatorRaw.call(this, name, channel); }
+      catch (e) {
+        lastErr = e;
+        if (!RETRYABLE.test(String((e && e.message) || e)) || i === delays.length) break;
+        try { if (typeof ytStatus === 'function') ytStatus('YouTube is busy. Trying again (' + (i + 1) + ' of ' + delays.length + ')\u2026'); } catch (er) {}
+        await new Promise((res) => setTimeout(res, delays[i]));
+      }
+    }
+    if (RETRYABLE.test(String((lastErr && lastErr.message) || lastErr))) {
+      try { await call('queue_import', { ch: channel, nm: name }); } catch (e) {}
+      const err = new Error('YouTube is busy right now, so I saved this on your retry list. It keeps trying on its own and will add the videos when it works.');
+      err.queued = true; throw err;
+    }
+    throw lastErr;
+  };
+  function queueBox() {
+    const list = h('div', {});
+    const head = h('small', { style: 'display:block;color:var(--dim);margin-bottom:8px' }, 'Imports that YouTube turned away wait here and retry on their own every 20 minutes.');
+    const draw = async () => {
+      try {
+        const rows = await call('admin_list_import_queue');
+        list.replaceChildren(...(rows.length ? rows.map((q) => h('div', { style: 'border-top:1px solid var(--surf2);padding:8px 0' },
+          h('div', {}, (q.name || q.channel)), h('small', { style: 'display:block;color:var(--dim)' }, (q.status === 'gave_up' ? 'Gave up after 12 tries. ' : 'Tried ' + q.tries + ' time' + (q.tries === 1 ? '' : 's') + '. ') + (q.last_error || 'Waiting for its turn.')))) : [h('small', {}, 'Nothing waiting. All good.')]));
+        rows._n = rows.length; box.querySelector('h3').textContent = '\u23f3 Waiting to retry' + (rows.length ? ' (' + rows.length + ')' : '');
+      } catch (e) { list.textContent = 'Could not load the list: ' + e.message; }
+    };
+    const clear = h('button', { class: 'mini bad', onclick: async () => { if (!confirm('Clear the whole retry list?')) return; try { await call('admin_clear_import_queue'); draw(); } catch (e) { alert(e.message); } } }, 'Clear list');
+    const box = h('div', { class: 'box', id: 'v12-queue', 'data-tab': 'videos' }, h('h3', {}, '\u23f3 Waiting to retry'), head, list, h('div', { class: 'row', style: 'margin-top:8px' }, clear));
+    draw();
+    return box;
   }
 })();
