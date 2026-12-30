@@ -20,6 +20,8 @@
     s.setAttribute('aria-label', 'Play or pause');
     s.style.cssText = 'position:absolute;inset:0;width:100%;height:100%;margin:0;border:0;border-radius:0;background:transparent;z-index:20';
     s.onclick = toggle;
+    // leave only the bottom-right corner open, for YouTube's full screen button
+    s.style.clipPath = 'polygon(0 0,100% 0,100% calc(100% - 48px),calc(100% - 48px) calc(100% - 48px),calc(100% - 48px) 100%,0 100%)';
     box.append(s);
     s.focus();
   }
