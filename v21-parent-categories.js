@@ -17,17 +17,17 @@
   };
   const css = document.createElement('style');
   css.textContent = '#v12-tabs{display:none!important}.v21-off{display:none!important}' +
-    '#v21-tabs{display:grid;grid-template-columns:repeat(auto-fit,minmax(140px,1fr));gap:8px;margin:12px 0}';
+    '#v21-tabs{display:grid;grid-template-columns:repeat(auto-fit,minmax(140px,1fr));gap:8px;margin:12px 0}#v21-tabs button{min-height:64px}';
   document.head.append(css);
-  let cur = 'now';
+  let cur = ''; // empty = home screen, nothing open
 
   function sort() {
     const w = document.querySelector('#app .wrap'), bar = w && w.querySelector('.bar');
-    if (!bar || !bar.textContent.includes('Parent dashboard')) return;
+    if (!bar || !bar.textContent.includes('Parent dashboard')) { cur = ''; return; }
     try { sessionStorage.setItem('fs-v12-tab', 'all'); } catch (e) {} // let the old tabs show everything
     let row = document.getElementById('v21-tabs');
     if (!row) {
-      row = h('div', { id: 'v21-tabs' }, CATS.map(([k, label]) => h('button', { 'data-cat': k, onclick: () => { cur = k; sort(); window.scrollTo(0, 0); } }, label)));
+      row = h('div', { id: 'v21-tabs' }, CATS.map(([k, label]) => h('button', { 'data-cat': k, onclick: () => { cur = cur === k ? '' : k; sort(); window.scrollTo(0, 0); } }, label)));
       bar.after(row);
     }
     row.querySelectorAll('button').forEach(b => { const want = b.dataset.cat === cur ? 'go' : ''; if (b.className !== want) b.className = want; });
