@@ -12,6 +12,13 @@
 
   function shield(f) {
     f.tabIndex = -1;
+    // with the bar open, the sandbox is what stops links from opening YouTube
+    f.setAttribute('allowfullscreen', '');
+    if (!f.hasAttribute('sandbox')) {
+      f.setAttribute('sandbox', 'allow-scripts allow-same-origin allow-presentation');
+      f.setAttribute('allow', 'autoplay; encrypted-media; fullscreen');
+      f.src = f.src;
+    }
     const box = f.parentElement;
     if (!box || box.querySelector(':scope > .fs-shield')) return;
     if (getComputedStyle(box).position === 'static') box.style.position = 'relative';
@@ -20,8 +27,8 @@
     s.setAttribute('aria-label', 'Play or pause');
     s.style.cssText = 'position:absolute;inset:0;width:100%;height:100%;margin:0;border:0;border-radius:0;background:transparent;z-index:20';
     s.onclick = toggle;
-    // leave only the bottom-right corner open, for YouTube's full screen button
-    s.style.clipPath = 'polygon(0 0,100% 0,100% calc(100% - 48px),calc(100% - 48px) calc(100% - 48px),calc(100% - 48px) 100%,0 100%)';
+    // leave YouTube's bottom control bar open, so its full screen button works
+    s.style.clipPath = 'polygon(0 0,100% 0,100% calc(100% - 56px),0 calc(100% - 56px))';
     box.append(s);
     s.focus();
   }

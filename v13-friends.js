@@ -6,7 +6,7 @@
   const on = () => { try { return ENABLED || (localStorage.getItem('fs-v12-preview') || '').split(',').includes('friends'); } catch (e) { return ENABLED; } };
   if (!on()) return;
 
-  let room = null, hosting = false, code = '', cur = null, beat = null, busy = false, who = null, lastHeard = 0;
+  let room = null, hosting = false, code = '', cur = null, beat = null, busy = false, who = null, lastHeard = 0, lastSeek = 0;
 
   const _play = play;
   play = function (m) { cur = m; return _play(m); };
@@ -62,12 +62,14 @@
     if (!m) return say('Your friend picked a video that isn’t on your list.');
     let p = player();
     if (!p || !cur || cur.id !== s.id) {
-      busy = true;
+      busy = true; lastSeek = 0;
       try { await play(m); } finally { setTimeout(() => { busy = false; }, 1500); }
       return;
     }
     try {
-      if (Math.abs(p.time() - s.t) > 3) p.seek(s.t);
+      // skipping makes video reload blurry, so only correct big gaps, and not often
+      const gap = Math.abs(p.time() - s.t), now = Date.now();
+      if (gap > (lastSeek ? 8 : 3) && now - lastSeek > 20000) { lastSeek = now; p.seek(s.t); }
       if (s.paused && !p.paused()) p.pause();
       if (!s.paused && p.paused()) p.play();
       say('Watching together');

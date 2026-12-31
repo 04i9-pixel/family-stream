@@ -19,10 +19,28 @@
   Object.assign(slider, { type: 'range', min: 40, max: 160, step: 5, value: level });
   slider.setAttribute('aria-label', 'Brightness');
   panel.append(slider);
+  // big buttons for TV remotes
+  if (tvOn) {
+    const row = make('div', 'display:flex;gap:10px;margin-top:10px');
+    [['−', -10], ['100%', 0], ['+', 10]].forEach(([text, step]) => {
+      const x = make('button', 'flex:1;min-height:64px;font-size:1.8rem;padding:0', text);
+      x.setAttribute('aria-label', step ? (step > 0 ? 'Brighter' : 'Dimmer') : 'Normal brightness');
+      x.onclick = () => { slider.value = step ? level + step : 100; slider.oninput(); };
+      row.append(x);
+    });
+    panel.append(row);
+  }
 
+  let shown = null;
   function paint() {
     b.textContent = '☀️ ' + level + '%';
-    css.textContent = level > 100 ? '#app video, #app iframe{filter:brightness(' + level + '%)}' : '';
+    if (shown !== level) {
+    shown = level;
+    const f = '{filter:brightness(' + level + '%)}';
+    // the dark layer can't show in the player's own full screen, so filter the video there
+    css.textContent = level > 100 ? '#app video, #app iframe' + f : '';
+    if (level < 100) ['fullscreen', '-webkit-full-screen'].forEach(x => { try { css.sheet.insertRule('video:' + x + ', iframe:' + x + f, css.sheet.cssRules.length); } catch (e) {} });
+    }
     document.querySelectorAll('#app video, #app iframe').forEach(v => {
       const box = v.parentElement;
       let d = box.querySelector(':scope > .fs-dim');
