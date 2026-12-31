@@ -35,5 +35,16 @@
     if (!data.profiles) open(!data.has_password);
   }
 
+  // "Sign out of family" button at the bottom of the parent dashboard (this device only)
+  setInterval(() => {
+    const w = document.querySelector('#app .wrap'), bar = w && w.querySelector('.bar');
+    if (!bar || !bar.textContent.includes('Parent dashboard') || w.querySelector('.fs-out')) return;
+    w.append(h('p', { class: 'fs-out', style: 'text-align:center' }, h('button', { class: 'bad', onclick: () => {
+      try { localStorage.removeItem(KEY); } catch (e) {}
+      loginScreen();
+      open(false);
+    } }, 'Sign out of family')));
+  }, 500);
+
   start();
 })();
