@@ -1,9 +1,9 @@
-/* Family Stream v19: one household login, then pick a profile (added only). */
+/* Family Stream v19: one household login, then your usual PIN (added only). */
 (function () {
   const KEY = 'fs-house';
   const get = () => { try { return localStorage.getItem(KEY); } catch (e) { return null; } };
   const put = v => { try { localStorage.setItem(KEY, v); } catch (e) {} };
-  let profiles = [], chosen = null, gate = null;
+  let gate = null;
 
   function close() { if (gate) gate.remove(); gate = null; }
   function open(setup) {
@@ -18,7 +18,7 @@
         ? await sb.rpc('household_set', { pw: a.value, new_password: b.value })
         : await sb.rpc('household_login', { uname: a.value, password: b.value });
       if (error || !data || data.error) { err.textContent = (data && data.error) || (error && error.message) || 'Could not sign in.'; return; }
-      put(data.token); profiles = data.profiles; close();
+      put(data.token); close();
     };
     gate = h('div', { class: 'overlay', style: 'z-index:60;background:#10242c' },
       h('h2', {}, setup ? 'Create the Druschfam password' : 'Sign in'), a, b, err,
@@ -32,31 +32,8 @@
   async function start() {
     const { data, error } = await sb.rpc('household_status', { token: get() || '' });
     if (error || !data) return; // if the check fails, don't lock the family out
-    if (data.profiles) profiles = data.profiles;
-    else open(!data.has_password);
+    if (!data.profiles) open(!data.has_password);
   }
-
-  setInterval(() => {
-    // show the profiles above the PIN keypad
-    const pin = document.querySelector('#app .pin');
-    if (pin && profiles.length && !pin.querySelector('.fs-who')) {
-      chosen = null;
-      const row = h('div', { class: 'fs-who', style: 'display:flex;flex-wrap:wrap;gap:8px;justify-content:center' },
-        profiles.map(p => h('button', { class: 'mini', onclick: e => {
-          chosen = p.id;
-          row.querySelectorAll('button').forEach(x => { x.style.outline = ''; });
-          e.currentTarget.style.outline = '3px solid #ffd54a';
-        } }, p.name)));
-      const title = pin.querySelector('h1');
-      if (title) title.after(row); else pin.prepend(row);
-    }
-    // a PIN for a different profile than the one tapped goes back to the start
-    if (me && chosen) {
-      const wrong = me.id !== chosen;
-      chosen = null;
-      if (wrong) { loginScreen(); const x = document.querySelector('#app .pin .err'); if (x) x.textContent = 'That PIN is for a different profile.'; }
-    }
-  }, 300);
 
   start();
 })();
