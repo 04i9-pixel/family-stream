@@ -5,11 +5,11 @@
     '.fs-big video,.fs-big iframe{width:100%!important;height:100%!important;max-height:none!important;object-fit:contain;border-radius:0!important}';
   document.head.append(css);
   const b = document.createElement('button');
-  b.style.cssText = 'position:fixed;left:12px;bottom:calc(12px + env(safe-area-inset-bottom));z-index:45;display:none';
+  b.style.cssText = 'position:fixed;left:4px;bottom:calc(4px + env(safe-area-inset-bottom));z-index:45;display:none;width:36px;height:36px;min-width:0;min-height:0;padding:0;margin:0;font-size:18px;line-height:36px;border-radius:50%;opacity:.8';
   let box = null;
   const el = document.documentElement;
   const full = () => document.fullscreenElement || document.webkitFullscreenElement;
-  const label = () => { b.textContent = box ? '✕ Exit full screen' : '⛶ Full screen'; };
+  const label = () => { b.textContent = box ? '✕' : '⛶'; b.setAttribute('aria-label', box ? 'Exit full screen' : 'Full screen'); };
   function exit() {
     if (!box) return;
     box.classList.remove('fs-big');

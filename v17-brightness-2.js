@@ -13,14 +13,15 @@
   let level = +get('fs-bright') || 100;
   const css = document.createElement('style');
   document.head.append(css);
-  const b = make('button', 'position:fixed;right:12px;top:calc(12px + env(safe-area-inset-top));z-index:45');
-  const panel = make('div', 'position:fixed;right:12px;top:calc(72px + env(safe-area-inset-top));z-index:46;display:none;padding:12px;border-radius:12px;background:#12303a;color:#fff');
+  const b = make('button', 'position:fixed;right:4px;top:calc(4px + env(safe-area-inset-top));z-index:45;width:36px;height:36px;min-width:0;min-height:0;padding:0;margin:0;font-size:18px;line-height:36px;border-radius:50%;opacity:.8', '☀️');
+  b.setAttribute('aria-label', 'Brightness');
+  const panel = make('div', 'position:fixed;right:12px;top:calc(48px + env(safe-area-inset-top));z-index:46;display:none;padding:12px;border-radius:12px;background:#12303a;color:#fff');
   const slider = make('input', 'width:220px');
   Object.assign(slider, { type: 'range', min: 40, max: 160, step: 5, value: level });
   slider.setAttribute('aria-label', 'Brightness');
   panel.append(slider);
-  // big buttons for TV remotes
-  if (tvOn) {
+  // big − and + buttons
+  {
     const row = make('div', 'display:flex;gap:10px;margin-top:10px');
     [['−', -10], ['100%', 0], ['+', 10]].forEach(([text, step]) => {
       const x = make('button', 'flex:1;min-height:64px;font-size:1.8rem;padding:0', text);
@@ -33,7 +34,7 @@
 
   let shown = null;
   function paint() {
-    b.textContent = '☀️ ' + level + '%';
+    b.title = 'Brightness ' + level + '%';
     if (shown !== level) {
     shown = level;
     const f = '{filter:brightness(' + level + '%)}';
